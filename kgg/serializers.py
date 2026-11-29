@@ -45,6 +45,20 @@ class TriplesWriteSerializer(serializers.Serializer):
     triples = TripleSerializer(many=True, allow_empty=False)
 
 
+class TripleUpdateSerializer(serializers.Serializer):
+    """Request body for changing one triple: the old triple is replaced by the new one."""
+
+    author = serializers.CharField()
+    old = TripleSerializer()
+    new = TripleSerializer()
+
+    def validate(self, data):
+        # A changeset may not add and remove the same triple.
+        if data["old"] == data["new"]:
+            raise serializers.ValidationError("old and new are the same triple")
+        return data
+
+
 class ChangesetSerializer(serializers.Serializer):
     """Response body: the changeset with the triples that really changed."""
 
