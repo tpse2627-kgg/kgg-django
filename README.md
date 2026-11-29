@@ -43,6 +43,65 @@ python manage.py test
 
 On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random value) and `DJANGO_DEBUG=false`. Without them, development defaults are used.
 
+## Triples API
+
+Every write is stored as a changeset. The response is the changeset with the
+triples that really changed.
+
+A triple in JSON (`object_type` is `iri` or `literal`):
+
+```json
+{"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
+ "object": "Alice", "object_type": "literal"}
+```
+
+List all triples:
+
+```
+curl localhost:8000/triples
+```
+
+Add triples (201):
+
+```
+curl -X POST localhost:8000/triples -H "Content-Type: application/json" -d '{
+  "author": "alice",
+  "triples": [
+    {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
+     "object": "Alice", "object_type": "literal"},
+    {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/knows",
+     "object": "http://example.org/bob", "object_type": "iri"}
+  ]
+}'
+```
+
+Update one triple (200, 404 if the old triple does not exist):
+
+```
+curl -X PATCH localhost:8000/triples -H "Content-Type: application/json" -d '{
+  "author": "alice",
+  "old": {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
+          "object": "Alice", "object_type": "literal"},
+  "new": {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
+          "object": "Alice Smith", "object_type": "literal"}
+}'
+```
+
+Delete triples (200):
+
+```
+curl -X DELETE localhost:8000/triples -H "Content-Type: application/json" -d '{
+  "author": "alice",
+  "triples": [
+    {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/knows",
+     "object": "http://example.org/bob", "object_type": "iri"}
+  ]
+}'
+```
+
+Invalid input returns 400 with a message. On Windows PowerShell use `curl.exe`
+and put the JSON in a file: `--data-binary "@body.json"`.
+
 ## Branching
 
 We use [git-flow](https://nvie.com/posts/a-successful-git-branching-model/) (to be confirmed by the team):
