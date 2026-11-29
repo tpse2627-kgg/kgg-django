@@ -1,6 +1,6 @@
 """Database storage for the changeset history of kgg-core.
 
-kgg-core keeps the history in memory. Save every changeset that a
+kgg-core keeps the history in memory. Save every non-empty changeset that a
 ``KnowledgeGraph`` write returns with :func:`save_changeset`, and pass
 :func:`load_history` back in when the graph is created again.
 """
@@ -42,7 +42,9 @@ def _to_ntriples(triples) -> str:
     graph = Graph()
     for triple in triples:
         graph.add(triple.as_tuple())
-    return '\n'.join(sorted(graph.serialize(format='nt').splitlines()))
+    # split('\n'), not splitlines(): literals may hold \x0c, \u2028 and other breaks.
+    lines = graph.serialize(format='nt').split('\n')
+    return '\n'.join(sorted(line for line in lines if line))
 
 
 def _from_ntriples(text: str) -> list[Triple]:
@@ -50,7 +52,15 @@ def _from_ntriples(text: str) -> list[Triple]:
 
 
 def save_changeset(changeset: Changeset) -> ChangesetRecord:
-    """Append *changeset* to the stored history. Saving the same id twice raises IntegrityError."""
+    """Append *changeset* to the stored history.
+
+    Raises:
+        ValueError: if *changeset* is empty; like ``KnowledgeGraph.history``,
+            the stored history only holds changesets that changed something.
+        IntegrityError: if a changeset with the same id is already stored.
+    """
+    if changeset.is_empty:
+        raise ValueError('empty changesets are not part of the history')
     return ChangesetRecord.objects.create(
         changeset_id=changeset.id,
         author=changeset.author,
