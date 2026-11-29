@@ -176,3 +176,24 @@ class ChangesetAdminReadOnlyTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(ChangesetRecord.objects.count(), 1)
+
+
+# --- found in second review -------------------------------------------------
+
+
+class ChangesetStorageReviewTests(TestCase):
+    def test_line_separator_characters_in_literals_load_back_equal(self):
+        separators = ['\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029']
+        cs = changeset(
+            added=[Triple(ALICE, NAME, Literal(f'page{ch}two')) for ch in separators]
+            + [ALICE_KNOWS_BOB]
+        )
+        save_changeset(cs)
+
+        self.assertEqual(load_history(), [cs])
+
+    def test_empty_changeset_is_not_saved(self):
+        with self.assertRaises(ValueError):
+            save_changeset(changeset())
+
+        self.assertEqual(ChangesetRecord.objects.count(), 0)
