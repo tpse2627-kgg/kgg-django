@@ -36,3 +36,20 @@ class TripleSerializer(serializers.Serializer):
             "object": str(triple.object),
             "object_type": "iri" if is_iri else "literal",
         }
+
+
+class TriplesWriteSerializer(serializers.Serializer):
+    """Request body for adding or deleting triples: who does it and which triples."""
+
+    author = serializers.CharField()
+    triples = TripleSerializer(many=True, allow_empty=False)
+
+
+class ChangesetSerializer(serializers.Serializer):
+    """Response body: the changeset with the triples that really changed."""
+
+    id = serializers.UUIDField()
+    author = serializers.CharField()
+    timestamp = serializers.DateTimeField()
+    added = TripleSerializer(many=True)
+    removed = TripleSerializer(many=True)
