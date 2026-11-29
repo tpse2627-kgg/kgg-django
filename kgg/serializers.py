@@ -52,12 +52,6 @@ class TripleUpdateSerializer(serializers.Serializer):
     old = TripleSerializer()
     new = TripleSerializer()
 
-    def validate(self, data):
-        # A changeset may not add and remove the same triple.
-        if data["old"] == data["new"]:
-            raise serializers.ValidationError("old and new are the same triple")
-        return data
-
 
 class ChangesetSerializer(serializers.Serializer):
     """Response body: the changeset with the triples that really changed."""

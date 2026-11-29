@@ -1,11 +1,12 @@
 import kgg_core
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
-from kgg_core import Changeset, InMemoryGraphStore
+from kgg_core import InMemoryGraphStore, KnowledgeGraph
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .models import load_history, save_changeset
 from .serializers import (
     ChangesetSerializer,
     TriplesWriteSerializer,
@@ -13,13 +14,28 @@ from .serializers import (
     TripleUpdateSerializer,
 )
 
-# For now the triples live in memory and are lost when the server restarts.
-# The pyoxigraph store (#4) will replace this.
-_store = InMemoryGraphStore()
+_graph = None
 
 
-def get_store():
-    return _store
+def get_graph():
+    """Return the knowledge graph, created on first use from the stored history."""
+    global _graph
+    if _graph is None:
+        history = load_history()
+        # Until the pyoxigraph store (#4) exists, the triples live in memory.
+        # Replaying the stored history rebuilds them after a server restart.
+        store = InMemoryGraphStore()
+        for changeset in history:
+            store.apply(changeset)
+        _graph = KnowledgeGraph(store, history)
+    return _graph
+
+
+def _write(changeset, status_code=status.HTTP_200_OK):
+    """Store a changeset that changed something and return it as the response."""
+    if not changeset.is_empty:
+        save_changeset(changeset)
+    return Response(ChangesetSerializer(changeset).data, status=status_code)
 
 
 @require_GET
@@ -30,41 +46,37 @@ def health(request):
 class TriplesView(APIView):
     def get(self, request):
         """List all triples."""
-        triples = get_store().triples()
+        triples = get_graph().store.triples()
         return Response(TripleSerializer(triples, many=True).data)
 
     def post(self, request):
         """Add triples and return the changeset of what was really added."""
         body = TriplesWriteSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        changeset = Changeset.create(
-            added=body.validated_data["triples"],
-            author=body.validated_data["author"],
+        changeset = get_graph().add(
+            body.validated_data["triples"], author=body.validated_data["author"]
         )
-        applied = get_store().apply(changeset)
-        return Response(ChangesetSerializer(applied).data, status=status.HTTP_201_CREATED)
+        return _write(changeset, status.HTTP_201_CREATED)
 
     def patch(self, request):
         """Replace one triple by another in a single changeset."""
         body = TripleUpdateSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        if body.validated_data["old"] not in get_store():
-            return Response({"detail": "old triple not found"}, status=status.HTTP_404_NOT_FOUND)
-        changeset = Changeset.create(
-            removed=[body.validated_data["old"]],
-            added=[body.validated_data["new"]],
-            author=body.validated_data["author"],
-        )
-        applied = get_store().apply(changeset)
-        return Response(ChangesetSerializer(applied).data)
+        try:
+            changeset = get_graph().update(
+                body.validated_data["old"],
+                body.validated_data["new"],
+                author=body.validated_data["author"],
+            )
+        except KeyError as error:
+            return Response({"detail": error.args[0]}, status=status.HTTP_404_NOT_FOUND)
+        return _write(changeset)
 
     def delete(self, request):
         """Delete triples and return the changeset of what was really removed."""
         body = TriplesWriteSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        changeset = Changeset.create(
-            removed=body.validated_data["triples"],
-            author=body.validated_data["author"],
+        changeset = get_graph().delete(
+            body.validated_data["triples"], author=body.validated_data["author"]
         )
-        applied = get_store().apply(changeset)
-        return Response(ChangesetSerializer(applied).data)
+        return _write(changeset)
