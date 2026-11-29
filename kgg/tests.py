@@ -107,33 +107,6 @@ class ChangesetStorageTests(TestCase):
     def test_no_missing_migrations(self):
         call_command('makemigrations', '--check', '--dry-run', verbosity=0)
 
-
-class ChangesetAdminTests(TestCase):
-    def setUp(self):
-        admin = User.objects.create_superuser('admin', 'admin@example.org', 'unused')
-        self.client.force_login(admin)
-
-    def test_changesets_are_listed_in_the_admin(self):
-        save_changeset(changeset(added=[ALICE_KNOWS_BOB], author='alice'))
-        response = self.client.get(reverse('admin:kgg_changesetrecord_changelist'))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'alice')
-
-    def test_changeset_detail_page_shows_the_triples(self):
-        cs = changeset(added=[ALICE_KNOWS_BOB])
-        save_changeset(cs)
-        record = ChangesetRecord.objects.get()
-        response = self.client.get(reverse('admin:kgg_changesetrecord_change', args=[record.pk]))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, str(ALICE_KNOWS_BOB.object))
-
-
-# --- found while implementing -----------------------------------------------
-
-
-class ChangesetStorageEdgeCaseTests(TestCase):
     def test_unicode_iris_and_control_characters_load_back_equal(self):
         cs = changeset(
             added=[
@@ -158,30 +131,6 @@ class ChangesetStorageEdgeCaseTests(TestCase):
 
         self.assertEqual(load_history()[0].timestamp, datetime(2026, 6, 1, 12, 0, tzinfo=UTC))
 
-
-class ChangesetAdminReadOnlyTests(TestCase):
-    def setUp(self):
-        admin = User.objects.create_superuser('admin', 'admin@example.org', 'unused')
-        self.client.force_login(admin)
-
-    def test_changesets_cannot_be_added_in_the_admin(self):
-        response = self.client.get(reverse('admin:kgg_changesetrecord_add'))
-        self.assertEqual(response.status_code, 403)
-
-    def test_changesets_cannot_be_deleted_in_the_admin(self):
-        record = save_changeset(changeset(added=[ALICE_KNOWS_BOB]))
-        response = self.client.post(
-            reverse('admin:kgg_changesetrecord_delete', args=[record.pk]), {'post': 'yes'}
-        )
-
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(ChangesetRecord.objects.count(), 1)
-
-
-# --- found in second review -------------------------------------------------
-
-
-class ChangesetStorageReviewTests(TestCase):
     def test_line_separator_characters_in_literals_load_back_equal(self):
         separators = ['\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029']
         cs = changeset(
@@ -197,3 +146,38 @@ class ChangesetStorageReviewTests(TestCase):
             save_changeset(changeset())
 
         self.assertEqual(ChangesetRecord.objects.count(), 0)
+
+
+class ChangesetAdminTests(TestCase):
+    def setUp(self):
+        admin = User.objects.create_superuser('admin', 'admin@example.org', 'unused')
+        self.client.force_login(admin)
+
+    def test_changesets_are_listed_in_the_admin(self):
+        save_changeset(changeset(added=[ALICE_KNOWS_BOB], author='alice'))
+        response = self.client.get(reverse('admin:kgg_changesetrecord_changelist'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'alice')
+
+    def test_changeset_detail_page_shows_the_triples(self):
+        cs = changeset(added=[ALICE_KNOWS_BOB])
+        save_changeset(cs)
+        record = ChangesetRecord.objects.get()
+        response = self.client.get(reverse('admin:kgg_changesetrecord_change', args=[record.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, str(ALICE_KNOWS_BOB.object))
+
+    def test_changesets_cannot_be_added_in_the_admin(self):
+        response = self.client.get(reverse('admin:kgg_changesetrecord_add'))
+        self.assertEqual(response.status_code, 403)
+
+    def test_changesets_cannot_be_deleted_in_the_admin(self):
+        record = save_changeset(changeset(added=[ALICE_KNOWS_BOB]))
+        response = self.client.post(
+            reverse('admin:kgg_changesetrecord_delete', args=[record.pk]), {'post': 'yes'}
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(ChangesetRecord.objects.count(), 1)
