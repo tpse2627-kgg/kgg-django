@@ -56,7 +56,8 @@ class TriplesView(APIView):
         changeset = get_graph().add(
             body.validated_data["triples"], author=body.validated_data["author"]
         )
-        return _write(changeset, status.HTTP_201_CREATED)
+        status_code = status.HTTP_200_OK if changeset.is_empty else status.HTTP_201_CREATED
+        return _write(changeset, status_code)
 
     def patch(self, request):
         """Replace one triple by another in a single changeset."""

@@ -61,7 +61,7 @@ List all triples:
 curl localhost:8000/triples
 ```
 
-Add triples (201):
+Add triples (201, or 200 if all triples already exist):
 
 ```
 curl -X POST localhost:8000/triples -H "Content-Type: application/json" -d '{
