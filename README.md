@@ -61,6 +61,14 @@ List all triples:
 curl localhost:8000/triples
 ```
 
+Only the triples that match the optional query parameters `subject`, `predicate`
+and `object` (with `object_type`, required when `object` is given):
+
+```
+curl "localhost:8000/triples?subject=http://example.org/alice&predicate=http://xmlns.com/foaf/0.1/name"
+curl "localhost:8000/triples?object=Alice&object_type=literal"
+```
+
 Add triples (201, or 200 if all triples already exist):
 
 ```
