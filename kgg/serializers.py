@@ -38,6 +38,40 @@ class TripleSerializer(serializers.Serializer):
         }
 
 
+class TripleFilterSerializer(serializers.Serializer):
+    """Query parameters of GET /triples. All are optional and can be combined."""
+
+    subject = serializers.CharField(required=False)
+    predicate = serializers.CharField(required=False)
+    object = serializers.CharField(required=False, trim_whitespace=False, allow_blank=True)
+    object_type = serializers.ChoiceField(choices=["iri", "literal"], required=False)
+
+    def validate(self, data):
+        if "object" in data and "object_type" not in data:
+            raise serializers.ValidationError("object_type is required when object is given")
+        pattern = {}
+        if "subject" in data:
+            pattern["subject"] = URIRef(data["subject"])
+        if "predicate" in data:
+            pattern["predicate"] = URIRef(data["predicate"])
+        if "object" in data:
+            if data["object_type"] == "iri":
+                pattern["object"] = URIRef(data["object"])
+            else:
+                pattern["object"] = Literal(data["object"])
+        # The core checks IRIs when a Triple is built; unused positions get a valid placeholder.
+        any_iri = URIRef("urn:kgg:any")
+        try:
+            Triple(
+                pattern.get("subject", any_iri),
+                pattern.get("predicate", any_iri),
+                pattern.get("object", any_iri),
+            )
+        except ValueError as error:
+            raise serializers.ValidationError(str(error)) from error
+        return pattern
+
+
 class TriplesWriteSerializer(serializers.Serializer):
     """Request body for adding or deleting triples: who does it and which triples."""
 
