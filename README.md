@@ -41,6 +41,15 @@ Run the tests with:
 python manage.py test
 ```
 
+Check the code with ruff (should report `All checks passed!`):
+
+```
+pip install ruff
+ruff check .
+```
+
+Both checks also run automatically on every pull request (GitHub Actions, `.github/workflows/ci.yml`).
+
 On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random value) and `DJANGO_DEBUG=false`. Without them, development defaults are used.
 
 ## Branching
