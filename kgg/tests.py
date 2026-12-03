@@ -104,6 +104,18 @@ class ChangesetStorageTests(TestCase):
 
         self.assertEqual(restarted.history, graph.history)
 
+    def test_id_of_a_changeset_that_changed_nothing_survives_a_restart(self):
+        graph = KnowledgeGraph(InMemoryGraphStore([ALICE_KNOWS_BOB]))
+        cs = changeset(added=[ALICE_KNOWS_BOB])
+        save_changeset(graph.apply(cs))
+
+        restarted = KnowledgeGraph(InMemoryGraphStore(), load_history())
+
+        self.assertEqual(restarted.history, ())
+        with self.assertRaises(ValueError):
+            restarted.apply(cs)
+        self.assertEqual(len(restarted.store), 0)
+
     def test_no_missing_migrations(self):
         call_command('makemigrations', '--check', '--dry-run', verbosity=0)
 
@@ -140,12 +152,6 @@ class ChangesetStorageTests(TestCase):
         save_changeset(cs)
 
         self.assertEqual(load_history(), [cs])
-
-    def test_empty_changeset_is_not_saved(self):
-        with self.assertRaises(ValueError):
-            save_changeset(changeset())
-
-        self.assertEqual(ChangesetRecord.objects.count(), 0)
 
 
 class ChangesetAdminTests(TestCase):
