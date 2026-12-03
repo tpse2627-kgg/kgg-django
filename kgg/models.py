@@ -1,8 +1,9 @@
 """Database storage for the changeset history of kgg-core.
 
-kgg-core keeps the history in memory. Save every non-empty changeset that a
-``KnowledgeGraph`` write returns with :func:`save_changeset`, and pass
-:func:`load_history` back in when the graph is created again.
+kgg-core keeps the history in memory. Save every changeset that a
+``KnowledgeGraph`` write returns with :func:`save_changeset`, empty ones
+included, so their ids stay used after a restart. Pass :func:`load_history`
+back in when the graph is created again.
 """
 
 from django.db import models
@@ -22,6 +23,8 @@ class ChangesetRecord(models.Model):
 
     class Meta:
         # Save order is history order; timestamps can tie or go backwards.
+        # shortcut: pk order assumes one writer at a time, lock with
+        # select_for_update when several workers write.
         ordering = ['pk']
 
     def __str__(self):
@@ -54,13 +57,12 @@ def _from_ntriples(text: str) -> list[Triple]:
 def save_changeset(changeset: Changeset) -> ChangesetRecord:
     """Append *changeset* to the stored history.
 
+    Empty changesets are saved too: ``KnowledgeGraph`` leaves them out of its
+    history but needs their ids to refuse applying them again.
+
     Raises:
-        ValueError: if *changeset* is empty; like ``KnowledgeGraph.history``,
-            the stored history only holds changesets that changed something.
         IntegrityError: if a changeset with the same id is already stored.
     """
-    if changeset.is_empty:
-        raise ValueError('empty changesets are not part of the history')
     return ChangesetRecord.objects.create(
         changeset_id=changeset.id,
         author=changeset.author,
@@ -72,5 +74,5 @@ def save_changeset(changeset: Changeset) -> ChangesetRecord:
 
 
 def load_history() -> list[Changeset]:
-    """Return all stored changesets, oldest first."""
+    """Return all stored changesets, oldest first, empty ones included."""
     return [record.to_changeset() for record in ChangesetRecord.objects.all()]
