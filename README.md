@@ -57,6 +57,8 @@ A triple in JSON (`object_type` is `iri` or `literal`):
  "object": "Alice", "object_type": "literal"}
 ```
 
+Literals are plain text for now, without datatype or language tag.
+
 List all triples:
 
 ```
