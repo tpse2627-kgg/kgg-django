@@ -1,7 +1,7 @@
 import tempfile
 
 from django.test import SimpleTestCase, TestCase
-from kgg_core.model import Triple
+from kgg_core.model import Changeset, Triple
 from kgg_core.testing import ALICE, ALL, NAME, GraphStoreContract
 from rdflib import XSD, Literal
 
@@ -40,3 +40,15 @@ class OxigraphGraphStoreTests(GraphStoreContract, SimpleTestCase):
         self.assertIn(plain, store)
         self.assertEqual(list(store.triples()), [plain])
         self.assertEqual(list(store.triples(object=Literal("Alice"))), [plain])
+
+    def test_apply_escapes_literals(self):
+        store = self.make_store()
+        odd = {
+            Triple(ALICE, NAME, Literal('say "hi" \\ back\nnext line')),
+            Triple(ALICE, NAME, Literal("l'\"\\\n", lang="en")),
+        }
+        store.apply(Changeset.create(added=odd, author="test"))
+        self.assertEqual(set(store.triples()), odd)
+
+        store.apply(Changeset.create(removed=odd, author="test"))
+        self.assertEqual(len(store), 0)
