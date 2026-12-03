@@ -1,9 +1,10 @@
 import tempfile
+import threading
 
 from django.test import SimpleTestCase, TestCase
 from kgg_core.model import Changeset, Triple
 from kgg_core.testing import ALICE, ALL, NAME, GraphStoreContract
-from rdflib import XSD, Literal
+from rdflib import XSD, Literal, URIRef
 
 from kgg.store import OxigraphGraphStore
 
@@ -52,3 +53,45 @@ class OxigraphGraphStoreTests(GraphStoreContract, SimpleTestCase):
 
         store.apply(Changeset.create(removed=odd, author="test"))
         self.assertEqual(len(store), 0)
+
+    def test_concurrent_apply_adds_each_triple_once(self):
+        store = self.make_store()
+        changeset = Changeset.create(added=ALL, author="test")
+        threads = 8
+        barrier = threading.Barrier(threads)
+        results = []
+
+        def run():
+            barrier.wait()
+            results.append(store.apply(changeset))
+
+        workers = [threading.Thread(target=run) for _ in range(threads)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+
+        self.assertEqual([r.added for r in results if r.added], [ALL])
+
+    def test_unsupported_terms_fail_before_writing(self):
+        bad = [
+            Triple(ALICE, NAME, Literal("x", lang="a")),
+            Triple(ALICE, NAME, Literal("x", lang="en-a")),
+            Triple(ALICE, URIRef("http://ex.org/%zz"), Literal("x")),
+        ]
+        for triple in bad:
+            with self.subTest(triple=triple):
+                store = self.make_store()
+                self.assertNotIn(triple, store)
+                with self.assertRaisesRegex(ValueError, "pyoxigraph cannot store"):
+                    store.add([*ALL, triple])
+                with self.assertRaisesRegex(ValueError, "pyoxigraph cannot store"):
+                    store.apply(Changeset.create(added={*ALL, triple}, author="t"))
+                self.assertEqual(len(store), 0)
+
+    def test_typed_literals_come_back_canonical(self):
+        store = self.make_store()
+        store.add([Triple(ALICE, NAME, Literal("1.50", datatype=XSD.decimal))])
+
+        canonical = Triple(ALICE, NAME, Literal("1.5", datatype=XSD.decimal))
+        self.assertEqual(list(store.triples()), [canonical])
