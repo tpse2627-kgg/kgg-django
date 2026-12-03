@@ -23,7 +23,8 @@ from kgg_core.testing import (
 from rdflib import XSD, Literal, URIRef
 
 from kgg.models import ChangesetRecord, load_history, save_changeset
-from kgg.store import OxigraphGraphStore
+from kgg.store import OxigraphGraphStore, get_store
+from kgg.views import get_graph
 
 
 class HealthTests(TestCase):
@@ -296,3 +297,99 @@ class ChangesetAdminTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(ChangesetRecord.objects.count(), 1)
+
+
+class TriplesApiTests(TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        settings_override = self.settings(KGG_STORE_PATH=directory.name)
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
+        get_store.cache_clear()
+        get_graph.cache_clear()
+        self.addCleanup(get_store.cache_clear)
+        self.addCleanup(get_graph.cache_clear)
+
+    def triple(self, obj="Alice", object_type="literal"):
+        return {
+            "subject": str(ALICE),
+            "predicate": str(NAME),
+            "object": obj,
+            "object_type": object_type,
+        }
+
+    def post(self, *triples):
+        return self.client.post(
+            "/triples",
+            {"author": "alice", "triples": list(triples)},
+            content_type="application/json",
+        )
+
+    def test_added_triple_is_listed_and_stored_as_changeset(self):
+        response = self.post(self.triple())
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["added"], [self.triple()])
+        self.assertEqual(self.client.get("/triples").json(), [self.triple()])
+        self.assertEqual(ChangesetRecord.objects.count(), 1)
+
+    def test_adding_an_existing_triple_saves_an_empty_changeset(self):
+        self.post(self.triple())
+
+        response = self.post(self.triple())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["added"], [])
+        self.assertEqual(ChangesetRecord.objects.count(), 2)
+
+    def test_update_replaces_the_triple(self):
+        self.post(self.triple())
+
+        response = self.client.patch(
+            "/triples",
+            {
+                "author": "alice",
+                "old": self.triple(),
+                "new": self.triple("Alice Smith"),
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.client.get("/triples").json(), [self.triple("Alice Smith")]
+        )
+
+    def test_update_of_a_missing_triple_is_404(self):
+        response = self.client.patch(
+            "/triples",
+            {"author": "alice", "old": self.triple(), "new": self.triple("Bob")},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("not in the graph", response.json()["detail"])
+
+    def test_delete_removes_the_triple(self):
+        self.post(self.triple())
+
+        response = self.client.delete(
+            "/triples",
+            {"author": "alice", "triples": [self.triple()]},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.json()["removed"], [self.triple()])
+        self.assertEqual(self.client.get("/triples").json(), [])
+
+    def test_invalid_iri_is_400(self):
+        response = self.post({**self.triple(), "subject": "not an iri"})
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_iri_pyoxigraph_rejects_is_400(self):
+        response = self.post({**self.triple(), "subject": "http://example.org/%zz"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.client.get("/triples").json(), [])
