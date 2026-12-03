@@ -133,4 +133,4 @@ MAILERS = {
 # Graph store (pyoxigraph)
 # Directory where the knowledge graph is kept on disk. Set KGG_STORE_PATH to
 # put it elsewhere.
-KGG_STORE_PATH = Path(os.environ.get('KGG_STORE_PATH', BASE_DIR / 'data' / 'store'))
+KGG_STORE_PATH = Path(os.environ.get('KGG_STORE_PATH') or BASE_DIR / 'data' / 'store')
