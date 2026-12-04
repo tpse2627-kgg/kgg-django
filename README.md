@@ -19,7 +19,7 @@ Activate the virtual environment (in every new terminal):
 - Windows (PowerShell): `.venv\Scripts\Activate.ps1`
 - Linux/macOS: `source .venv/bin/activate`
 
-Install the dependencies (Django and kgg-core), create the database and start the server:
+Install the dependencies (Django, pyoxigraph and kgg-core), create the database and start the server:
 
 ```
 pip install -r requirements.txt
@@ -41,6 +41,8 @@ Run the tests with:
 python manage.py test
 ```
 
+The knowledge graph is kept on disk with [pyoxigraph](https://pyoxigraph.readthedocs.io/), in `data/store/` by default. Set `KGG_STORE_PATH` to put it elsewhere. In code, get the store with `kgg.store.get_store()`.
+
 On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random value) and `DJANGO_DEBUG=false`. Without them, development defaults are used.
 
 ## Triples API
@@ -54,6 +56,8 @@ A triple in JSON (`object_type` is `iri` or `literal`):
 {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
  "object": "Alice", "object_type": "literal"}
 ```
+
+Literals are plain text for now, without datatype or language tag.
 
 List all triples:
 
