@@ -393,3 +393,83 @@ class TriplesApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.client.get("/triples").json(), [])
+
+
+EX = "http://example.org/"
+ALICE_NAME_JSON = {
+    "subject": EX + "alice", "predicate": EX + "name", "object": "Alice", "object_type": "literal"
+}
+ALICE_KNOWS_BOB_JSON = {
+    "subject": EX + "alice", "predicate": EX + "knows", "object": EX + "bob", "object_type": "iri"
+}
+BOB_NAME_JSON = {
+    "subject": EX + "bob", "predicate": EX + "name", "object": "Bob", "object_type": "literal"
+}
+
+
+class TripleFilterTests(TestCase):
+    def setUp(self):
+        # Every test gets its own empty pyoxigraph store, as in TriplesApiTests.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        settings_override = self.settings(KGG_STORE_PATH=directory.name)
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
+        get_store.cache_clear()
+        get_graph.cache_clear()
+        self.addCleanup(get_store.cache_clear)
+        self.addCleanup(get_graph.cache_clear)
+        response = self.client.post(
+            "/triples",
+            {"author": "alice", "triples": [ALICE_NAME_JSON, ALICE_KNOWS_BOB_JSON, BOB_NAME_JSON]},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+
+    def assert_found(self, params, expected):
+        response = self.client.get("/triples", params)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(response.json(), expected)
+
+    def test_no_filter_returns_all_triples(self):
+        self.assert_found({}, [ALICE_NAME_JSON, ALICE_KNOWS_BOB_JSON, BOB_NAME_JSON])
+
+    def test_filter_by_subject(self):
+        self.assert_found({"subject": EX + "alice"}, [ALICE_NAME_JSON, ALICE_KNOWS_BOB_JSON])
+
+    def test_filter_by_predicate(self):
+        self.assert_found({"predicate": EX + "name"}, [ALICE_NAME_JSON, BOB_NAME_JSON])
+
+    def test_filter_by_literal_object(self):
+        self.assert_found({"object": "Bob", "object_type": "literal"}, [BOB_NAME_JSON])
+
+    def test_filter_by_iri_object(self):
+        self.assert_found({"object": EX + "bob", "object_type": "iri"}, [ALICE_KNOWS_BOB_JSON])
+
+    def test_filters_can_be_combined(self):
+        self.assert_found({"subject": EX + "alice", "predicate": EX + "name"}, [ALICE_NAME_JSON])
+
+    def test_no_match_returns_empty_list(self):
+        self.assert_found({"subject": EX + "carol"}, [])
+
+    def test_invalid_iri_returns_400(self):
+        response = self.client.get("/triples", {"subject": "not an iri"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("subject is not a valid absolute IRI", str(response.json()))
+
+    def test_invalid_iri_object_returns_400(self):
+        response = self.client.get("/triples", {"object": "not an iri", "object_type": "iri"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("object is not a valid absolute IRI", str(response.json()))
+
+    def test_any_text_is_a_valid_literal_object(self):
+        self.assert_found({"object": "not an iri", "object_type": "literal"}, [])
+
+    def test_object_without_object_type_returns_400(self):
+        response = self.client.get("/triples", {"object": "Alice"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("object_type is required", str(response.json()))
