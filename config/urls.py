@@ -22,4 +22,5 @@ from kgg import views
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('health', views.health),
+    path('triples', views.TriplesView.as_view()),
 ]

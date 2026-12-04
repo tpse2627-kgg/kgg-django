@@ -19,7 +19,7 @@ Activate the virtual environment (in every new terminal):
 - Windows (PowerShell): `.venv\Scripts\Activate.ps1`
 - Linux/macOS: `source .venv/bin/activate`
 
-Install the dependencies (Django and kgg-core), create the database and start the server:
+Install the dependencies (Django, pyoxigraph and kgg-core), create the database and start the server:
 
 ```
 pip install -r requirements.txt
@@ -50,7 +50,70 @@ ruff check .
 
 Both checks also run automatically on every pull request (GitHub Actions, `.github/workflows/ci.yml`).
 
+The knowledge graph is kept on disk with [pyoxigraph](https://pyoxigraph.readthedocs.io/), in `data/store/` by default. Set `KGG_STORE_PATH` to put it elsewhere. In code, get the store with `kgg.store.get_store()`.
+
 On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random value) and `DJANGO_DEBUG=false`. Without them, development defaults are used.
+
+## Triples API
+
+Every write is stored as a changeset. The response is the changeset with the
+triples that really changed.
+
+A triple in JSON (`object_type` is `iri` or `literal`):
+
+```json
+{"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
+ "object": "Alice", "object_type": "literal"}
+```
+
+Literals are plain text for now, without datatype or language tag.
+
+List all triples:
+
+```
+curl localhost:8000/triples
+```
+
+Add triples (201, or 200 if all triples already exist):
+
+```
+curl -X POST localhost:8000/triples -H "Content-Type: application/json" -d '{
+  "author": "alice",
+  "triples": [
+    {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
+     "object": "Alice", "object_type": "literal"},
+    {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/knows",
+     "object": "http://example.org/bob", "object_type": "iri"}
+  ]
+}'
+```
+
+Update one triple (200, 404 if the old triple does not exist):
+
+```
+curl -X PATCH localhost:8000/triples -H "Content-Type: application/json" -d '{
+  "author": "alice",
+  "old": {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
+          "object": "Alice", "object_type": "literal"},
+  "new": {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
+          "object": "Alice Smith", "object_type": "literal"}
+}'
+```
+
+Delete triples (200):
+
+```
+curl -X DELETE localhost:8000/triples -H "Content-Type: application/json" -d '{
+  "author": "alice",
+  "triples": [
+    {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/knows",
+     "object": "http://example.org/bob", "object_type": "iri"}
+  ]
+}'
+```
+
+Invalid input returns 400 with a message. On Windows PowerShell use `curl.exe`
+and put the JSON in a file: `--data-binary "@body.json"`.
 
 ## Branching
 

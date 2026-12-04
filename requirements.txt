@@ -1,2 +1,5 @@
 Django~=6.1
+djangorestframework~=3.18
+pyoxigraph>=0.5,<0.6
 kgg-core @ git+https://github.com/tpse2627-kgg/kgg-core.git@develop#subdirectory=core
+rdflib>=7,<8
