@@ -44,11 +44,13 @@ python manage.py test
 Check the code with ruff (should report `All checks passed!`):
 
 ```
-pip install ruff
+pip install "ruff>=0.17,<0.18"
 ruff check .
 ```
 
 Both checks also run automatically on every pull request (GitHub Actions, `.github/workflows/ci.yml`).
+
+Format your code with `ruff format .` before committing. The shared rules are in `pyproject.toml`, so everyone gets the same result.
 
 The knowledge graph is kept on disk with [pyoxigraph](https://pyoxigraph.readthedocs.io/), in `data/store/` by default. Set `KGG_STORE_PATH` to put it elsewhere. In code, get the store with `kgg.store.get_store()`.
 
