@@ -80,7 +80,8 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        # Set KGG_DB_PATH to put the database file elsewhere (Docker keeps it in a volume).
+        'NAME': os.environ.get('KGG_DB_PATH') or BASE_DIR / 'db.sqlite3',
     }
 }
 

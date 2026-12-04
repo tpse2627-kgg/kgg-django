@@ -117,6 +117,18 @@ curl -X DELETE localhost:8000/triples -H "Content-Type: application/json" -d '{
 Invalid input returns 400 with a message. On Windows PowerShell use `curl.exe`
 and put the JSON in a file: `--data-binary "@body.json"`.
 
+## Run with Docker
+
+Requires Docker with Compose. One command builds and starts everything:
+
+```
+docker compose up --build
+```
+
+The API then runs on `localhost:8000` (`curl localhost:8000/health` returns `{"status": "ok"}`).
+
+The SQLite database and the graph store live in the volume `django-data`. They survive `docker compose down`; `docker compose down -v` deletes them.
+
 ## Branching
 
 We use [git-flow](https://nvie.com/posts/a-successful-git-branching-model/) (to be confirmed by the team):
