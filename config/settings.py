@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'drf_spectacular',
     'kgg',
 ]
 
@@ -135,3 +136,20 @@ MAILERS = {
 # Directory where the knowledge graph is kept on disk. Set KGG_STORE_PATH to
 # put it elsewhere.
 KGG_STORE_PATH = Path(os.environ.get('KGG_STORE_PATH') or BASE_DIR / 'data' / 'store')
+
+# API documentation (drf-spectacular)
+# The OpenAPI schema is served at /schema, the Swagger UI at /docs.
+REST_FRAMEWORK = {
+    'DEFAULT_SCHEMA_CLASS': 'kgg.schema.KggAutoSchema',
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'KGG API',
+    'DESCRIPTION': 'REST API of the Knowledge Graph Generator: read and change triples. '
+    'Every write is stored as a changeset.',
+    'VERSION': '0.1.0',
+    # /schema is only the documentation file, not part of the API: leave it out of the list
+    'SERVE_INCLUDE_SCHEMA': False,
+    # PATCH /triples needs all fields (author, old, new), so document them as required
+    'COMPONENT_SPLIT_PATCH': False,
+}
