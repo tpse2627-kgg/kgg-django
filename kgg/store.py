@@ -14,16 +14,8 @@ from rdflib import Literal, URIRef
 _DEFAULT = ox.DefaultGraph()
 
 
+# Triple checks every term with pyoxigraph, so any Triple converts without error.
 def _to_ox(term: URIRef | Literal) -> ox.NamedNode | ox.Literal:
-    try:
-        return _convert(term)
-    except ValueError as error:
-        # kgg-core accepts some terms pyoxigraph rejects (odd language tags,
-        # IRIs with bad percent encoding).
-        raise ValueError(f"pyoxigraph cannot store {term!r}: {error}") from error
-
-
-def _convert(term: URIRef | Literal) -> ox.NamedNode | ox.Literal:
     if isinstance(term, URIRef):
         return ox.NamedNode(str(term))
     if term.language:
@@ -56,8 +48,7 @@ class OxigraphGraphStore(GraphStore):
     the store lives in memory only. Writes hold a lock, so each check-then-write
     is atomic between threads.
 
-    Typed literals are stored in canonical form (see ``_from_ox``). A triple
-    with a term pyoxigraph rejects raises ValueError before anything is written.
+    Typed literals are stored in canonical form (see ``_from_ox``).
     """
 
     def __init__(self, path: str | None = None) -> None:
@@ -95,19 +86,13 @@ class OxigraphGraphStore(GraphStore):
         return iter([Triple(*(_from_ox(t) for t in q.triple)) for q in quads])
 
     def __contains__(self, triple: object) -> bool:
-        if not isinstance(triple, Triple):
-            return False
-        try:
-            return _quad(triple) in self._store
-        except ValueError:
-            return False  # pyoxigraph cannot hold it, so it is not here
+        return isinstance(triple, Triple) and _quad(triple) in self._store
 
     def __len__(self) -> int:
         return len(self._store)
 
     def apply(self, changeset: Changeset) -> Changeset:
         """Apply *changeset* atomically, as one SPARQL update (one transaction)."""
-        # Convert first, so an unsupported term fails before anything is written.
         quads = {t: _quad(t) for t in changeset.removed | changeset.added}
         with self._lock:
             removed = frozenset(t for t in changeset.removed if quads[t] in self._store)

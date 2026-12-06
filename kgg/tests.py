@@ -91,21 +91,17 @@ class OxigraphGraphStoreTests(GraphStoreContract, SimpleTestCase):
 
         self.assertEqual([r.added for r in results if r.added], [ALL])
 
-    def test_unsupported_terms_fail_before_writing(self):
+    def test_core_rejects_terms_pyoxigraph_cannot_store(self):
+        # The store relies on this: since kgg-core#36, Triple checks terms with
+        # pyoxigraph, so a bad term never reaches the store.
         bad = [
-            Triple(ALICE, NAME, Literal("x", lang="a")),
-            Triple(ALICE, NAME, Literal("x", lang="en-a")),
-            Triple(ALICE, URIRef("http://ex.org/%zz"), Literal("x")),
+            (ALICE, NAME, Literal("x", lang="a")),
+            (ALICE, NAME, Literal("x", lang="en-a")),
+            (ALICE, URIRef("http://ex.org/%zz"), Literal("x")),
         ]
-        for triple in bad:
-            with self.subTest(triple=triple):
-                store = self.make_store()
-                self.assertNotIn(triple, store)
-                with self.assertRaisesRegex(ValueError, "pyoxigraph cannot store"):
-                    store.add([*ALL, triple])
-                with self.assertRaisesRegex(ValueError, "pyoxigraph cannot store"):
-                    store.apply(Changeset.create(added={*ALL, triple}, author="t"))
-                self.assertEqual(len(store), 0)
+        for terms in bad:
+            with self.subTest(terms=terms), self.assertRaises(ValueError):
+                Triple(*terms)
 
     def test_typed_literals_come_back_canonical(self):
         store = self.make_store()
