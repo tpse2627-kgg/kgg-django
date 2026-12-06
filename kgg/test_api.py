@@ -124,8 +124,10 @@ class PatchTriplesTests(TriplesApiTestCase):
 
         response = self.update(ALICE_NAME, ALICE_NEW_NAME)
 
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["removed"], [ALICE_NAME])
         self.assertEqual(response.json()["added"], [ALICE_NEW_NAME])
+        self.assertEqual(self.listed(), [ALICE_NEW_NAME])
         self.assertEqual(self.changesets(), 2)
 
     def test_update_to_the_same_triple_changes_nothing(self):
@@ -176,6 +178,7 @@ class DeleteTriplesTests(TriplesApiTestCase):
         response = self.delete(ALICE_KNOWS_BOB)
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["removed"], [ALICE_KNOWS_BOB])
         self.assertEqual(response.json()["added"], [])
         self.assertEqual(self.listed(), [ALICE_NAME])
         self.assertEqual(self.changesets(), 2)
