@@ -129,6 +129,8 @@ The API then runs on `localhost:8000` (`curl localhost:8000/health` returns `{"s
 
 The SQLite database and the graph store live in the volume `django-data`. They survive `docker compose down`; `docker compose down -v` deletes them.
 
+After a change in kgg-core, run `docker compose build --no-cache` first; otherwise Docker reuses the old version.
+
 ## Branching
 
 We use [git-flow](https://nvie.com/posts/a-successful-git-branching-model/) (to be confirmed by the team):
