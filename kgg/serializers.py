@@ -49,6 +49,8 @@ class TripleFilterSerializer(serializers.Serializer):
     def validate(self, data):
         if "object" in data and "object_type" not in data:
             raise serializers.ValidationError("object_type is required when object is given")
+        if "object_type" in data and "object" not in data:
+            raise serializers.ValidationError("object is required when object_type is given")
         pattern = {}
         if "subject" in data:
             pattern["subject"] = URIRef(data["subject"])
@@ -59,16 +61,6 @@ class TripleFilterSerializer(serializers.Serializer):
                 pattern["object"] = URIRef(data["object"])
             else:
                 pattern["object"] = Literal(data["object"])
-        # The core checks IRIs when a Triple is built; unused positions get a valid placeholder.
-        any_iri = URIRef("urn:kgg:any")
-        try:
-            Triple(
-                pattern.get("subject", any_iri),
-                pattern.get("predicate", any_iri),
-                pattern.get("object", any_iri),
-            )
-        except ValueError as error:
-            raise serializers.ValidationError(str(error)) from error
         return pattern
 
 

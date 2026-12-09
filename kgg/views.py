@@ -47,9 +47,12 @@ def health(request):
 class TriplesView(APIView):
     def get(self, request):
         """List all triples, or only those matching the optional query parameters."""
-        query = TripleFilterSerializer(data=request.query_params)
+        query = TripleFilterSerializer(data=request.query_params.dict())
         query.is_valid(raise_exception=True)
-        triples = get_graph().store.triples(**query.validated_data)
+        try:
+            triples = get_graph().store.triples(**query.validated_data)
+        except ValueError as error:
+            return _bad_request(error)
         return Response(TripleSerializer(triples, many=True).data)
 
     def post(self, request):
