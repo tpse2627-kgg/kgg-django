@@ -299,7 +299,9 @@ class ChangesetAdminTests(TestCase):
         self.assertEqual(ChangesetRecord.objects.count(), 1)
 
 
-class TriplesApiTests(TestCase):
+class StoreTestCase(TestCase):
+    """Gives every test its own empty pyoxigraph store."""
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -311,6 +313,8 @@ class TriplesApiTests(TestCase):
         self.addCleanup(get_store.cache_clear)
         self.addCleanup(get_graph.cache_clear)
 
+
+class TriplesApiTests(StoreTestCase):
     def triple(self, obj="Alice", object_type="literal"):
         return {
             "subject": str(ALICE),
@@ -407,18 +411,9 @@ BOB_NAME_JSON = {
 }
 
 
-class TripleFilterTests(TestCase):
+class TripleFilterTests(StoreTestCase):
     def setUp(self):
-        # Every test gets its own empty pyoxigraph store, as in TriplesApiTests.
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        settings_override = self.settings(KGG_STORE_PATH=directory.name)
-        settings_override.enable()
-        self.addCleanup(settings_override.disable)
-        get_store.cache_clear()
-        get_graph.cache_clear()
-        self.addCleanup(get_store.cache_clear)
-        self.addCleanup(get_graph.cache_clear)
+        super().setUp()
         response = self.client.post(
             "/triples",
             {"author": "alice", "triples": [ALICE_NAME_JSON, ALICE_KNOWS_BOB_JSON, BOB_NAME_JSON]},
@@ -473,3 +468,39 @@ class TripleFilterTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("object_type is required", str(response.json()))
+
+    def test_object_type_without_object_returns_400(self):
+        response = self.client.get("/triples", {"object_type": "literal"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("object is required", str(response.json()))
+
+    def test_empty_parameter_returns_400(self):
+        for empty, params in (
+            ("subject", {"subject": ""}),
+            ("predicate", {"predicate": ""}),
+            ("object_type", {"object": "Alice", "object_type": ""}),
+        ):
+            with self.subTest(empty):
+                response = self.client.get("/triples", params)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(empty, response.json())
+
+    def test_empty_literal_object_is_a_valid_filter(self):
+        self.assert_found({"object": "", "object_type": "literal"}, [])
+
+    def test_iris_with_hash_and_ampersand_are_found_when_url_encoded(self):
+        triple = {
+            "subject": EX + "a#b",
+            "predicate": EX + "link",
+            "object": EX + "page?x=1&y=2",
+            "object_type": "iri",
+        }
+        self.client.post(
+            "/triples", {"author": "alice", "triples": [triple]}, content_type="application/json"
+        )
+
+        # The test client URL-encodes the parameters, as curl --data-urlencode does.
+        self.assert_found({"subject": EX + "a#b"}, [triple])
+        self.assert_found({"object": EX + "page?x=1&y=2", "object_type": "iri"}, [triple])
