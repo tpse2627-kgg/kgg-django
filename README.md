@@ -76,6 +76,16 @@ List all triples:
 curl localhost:8000/triples
 ```
 
+Only the triples that match the optional query parameters `subject`, `predicate`
+and `object` (with `object_type`, required when `object` is given):
+
+```
+curl -G localhost:8000/triples --data-urlencode "subject=http://example.org/alice" --data-urlencode "predicate=http://xmlns.com/foaf/0.1/name"
+curl -G localhost:8000/triples --data-urlencode "object=Alice" --data-urlencode "object_type=literal"
+```
+
+Values must be URL-encoded, or IRIs with `#` or `&` are cut off. `--data-urlencode` does that.
+
 Add triples (201, or 200 if all triples already exist):
 
 ```
