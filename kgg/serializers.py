@@ -61,3 +61,9 @@ class ChangesetSerializer(serializers.Serializer):
     timestamp = serializers.DateTimeField()
     added = TripleSerializer(many=True)
     removed = TripleSerializer(many=True)
+
+
+class ErrorSerializer(serializers.Serializer):
+    """Response body of an error: a message that explains what went wrong."""
+
+    detail = serializers.CharField()
