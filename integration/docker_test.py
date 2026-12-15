@@ -10,6 +10,7 @@ import json
 import subprocess
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -41,8 +42,12 @@ def request(method, path, body=None):
     data = None if body is None else json.dumps({"author": "alice", **body}).encode()
     headers = {"Content-Type": "application/json"}
     req = urllib.request.Request(URL + path, data, headers, method=method)
-    with urllib.request.urlopen(req, timeout=10) as response:
-        return json.load(response)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        error.add_note(error.read().decode())  # the API's reason, else missing in the log
+        raise
 
 
 def start():
@@ -59,7 +64,7 @@ def start():
 
 class DockerTests(unittest.TestCase):
     def setUp(self):
-        self.addCleanup(compose, "down", "-v")
+        self.addCleanup(compose, "down", "-v", "--rmi", "local")
         self.addCleanup(compose, "logs")  # runs before `down`, shows why a test failed
         compose("down", "-v")  # leftovers of an aborted run
         start()
@@ -73,6 +78,9 @@ class DockerTests(unittest.TestCase):
         start()
 
         self.assertCountEqual(request("GET", "/triples"), [NEW_NAME, KNOWS_CAROL])
+        # The API does not list the history yet, so count it in the container: one per write.
+        check = "from kgg.models import ChangesetRecord as C; assert C.objects.count() == 3"
+        compose("exec", "-T", "django", "python", "manage.py", "shell", "-c", check)
 
 
 if __name__ == "__main__":
