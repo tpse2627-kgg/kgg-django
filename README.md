@@ -131,6 +131,12 @@ The SQLite database and the graph store live in the volume `django-data`. They s
 
 After a change in kgg-core, run `docker compose build --no-cache` first; otherwise Docker reuses the old version.
 
+The integration test writes over the API, replaces the container and checks that the triples are still there. It runs on every pull request. To run it yourself, stop everything on port 8000 first (it uses its own volume, your data is safe):
+
+```
+python integration/docker_test.py
+```
+
 ## Branching
 
 We use [git-flow](https://nvie.com/posts/a-successful-git-branching-model/) (to be confirmed by the team):
