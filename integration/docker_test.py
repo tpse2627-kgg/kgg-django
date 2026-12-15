@@ -40,7 +40,7 @@ def compose(*args):
 
 def request(method, path, body=None):
     data = None if body is None else json.dumps({"author": "alice", **body}).encode()
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
     req = urllib.request.Request(URL + path, data, headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=10) as response:
