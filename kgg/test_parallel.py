@@ -72,6 +72,24 @@ class ParallelRequestsTests(APITransactionTestCase):
         )
         self.assertEqual(len(load_history()), 1 + len(names))
 
+    def test_first_reads_after_the_start_all_succeed(self):
+        # Reads do not take the write lock, so only the lock in get_graph() helps here.
+        send("post", triples=[triple("before the restart")])
+        self.restart()
+        threads = 8
+        together = threading.Barrier(threads)
+
+        def read(_):
+            together.wait()
+            return APIClient(raise_request_exception=False).get("/triples")
+
+        with ThreadPoolExecutor(threads) as pool:
+            responses = list(pool.map(read, range(threads)))
+
+        self.assertEqual([r.status_code for r in responses], [200] * threads)
+        for response in responses:
+            self.assertEqual(response.json(), [triple("before the restart")])
+
     def test_only_one_of_two_updates_of_the_same_triple_succeeds(self):
         send("post", triples=[triple("old")])
         both_checked = threading.Barrier(2)
