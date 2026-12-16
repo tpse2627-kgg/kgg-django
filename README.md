@@ -54,6 +54,10 @@ Format your code with `ruff format .` before committing. The shared rules are in
 
 The knowledge graph is kept on disk with [pyoxigraph](https://pyoxigraph.readthedocs.io/), in `data/store/` by default. Set `KGG_STORE_PATH` to put it elsewhere. In code, get the store with `kgg.store.get_store()`.
 
+The store holds two graphs: the current graph, and the history of all changes as an LDES stream that only grows (named graph `urn:kgg:history`). Both are written in one transaction, so they always match. The format is described in [decision 0004](https://github.com/tpse2627-kgg/kgg-core/blob/develop/docs/decisions/0004-ldes-event-stream.md). The history is not in the Django admin. Only one process can open the store, so stop the server before another command uses it.
+
+**Data from before this change:** the history used to be in `db.sqlite3` and is not converted. If `/triples` returns 500 and the log says that the store has triples but no history, stop the server, delete `data/` and `db.sqlite3` once and run `python manage.py migrate` again. This deletes all local data, also admin users. With Docker, run `docker compose down -v`.
+
 On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random value) and `DJANGO_DEBUG=false`. Without them, development defaults are used.
 
 ## Triples API
@@ -134,7 +138,7 @@ The SQLite database and the graph store live in the volume `django-data`. They s
 
 After a change in kgg-core, run `docker compose build --no-cache` first; otherwise Docker reuses the old version.
 
-The integration test writes over the API, replaces the container and checks that the triples are still there. It runs on every pull request. To run it yourself, stop everything on port 8000 first (it uses its own volume, your data is safe):
+The integration test writes over the API, replaces the container and checks that the triples and their history are still there. It runs on every pull request. To run it yourself, stop everything on port 8000 first (it uses its own volume, your data is safe):
 
 ```
 python integration/docker_test.py
