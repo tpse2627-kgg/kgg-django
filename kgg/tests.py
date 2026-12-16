@@ -325,21 +325,39 @@ class StoredHistoryTests(SimpleTestCase):
         self.restart()
         self.assertEqual(self.store.load_history(), list(graph.history))
 
+    def test_write_is_one_transaction(self):
+        # With a second transaction, a server that is killed in between would leave a
+        # current graph and a history that differ.
+        with mock.patch.object(self.store, "_store", FailingStore(self.store._store, after=1)):
+            self.store.apply(changeset(added=[ALICE_NAME]))
+            with self.assertRaises(OSError):
+                self.store.apply(changeset(added=[ALICE_AGE], removed=[ALICE_NAME]))
+
+        self.assertEqual(list(self.store.triples()), [ALICE_NAME])
+        self.assertEqual([cs.added for cs in self.store.load_history()], [{ALICE_NAME}])
+
 
 class FailingStore:
-    """A pyoxigraph store whose updates fail after all changes were made, before the commit."""
+    """A pyoxigraph store that allows *after* updates; the next ones fail.
 
-    def __init__(self, store):
+    They fail when all changes are made, just before the commit. ``update`` is the only
+    way to write, so no write can slip past it.
+    """
+
+    def __init__(self, store, after=0):
         self.store = store
-
-    def __getattr__(self, name):
-        return getattr(self.store, name)
+        self.quads_for_pattern = store.quads_for_pattern
+        self.after = after
 
     def __contains__(self, quad):
         return quad in self.store
 
     def update(self, sparql):
-        self.store.update(f"{sparql} ; LOAD <file:///does-not-exist>")
+        if self.after == 0:
+            sparql += " ; LOAD <file:///does-not-exist>"
+        else:
+            self.after -= 1
+        self.store.update(sparql)
 
 
 class DatabaseTests(TestCase):
