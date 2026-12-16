@@ -23,8 +23,8 @@ class ChangesetRecord(models.Model):
 
     class Meta:
         # Save order is history order; timestamps can tie or go backwards.
-        # shortcut: pk order assumes one writer at a time, lock with
-        # select_for_update when several workers write.
+        # pk order assumes one writer at a time: the views hold a lock, which works
+        # within one process only, see decision 0003 in kgg-core.
         ordering = ['pk']
 
     def __str__(self):
