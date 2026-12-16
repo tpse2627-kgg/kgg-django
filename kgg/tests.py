@@ -389,3 +389,29 @@ class TriplesApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.client.get("/triples").json(), [])
+
+
+class ApiDocsTests(SimpleTestCase):
+    """The OpenAPI schema and the Swagger UI describe the API (issue #6)."""
+
+    def get_schema(self):
+        return self.client.get("/schema", {"format": "json"})
+
+    def test_schema_is_an_openapi_document(self):
+        response = self.get_schema()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("openapi", response.json())
+        self.assertIn("paths", response.json())
+
+    def test_swagger_ui_page_loads(self):
+        response = self.client.get("/docs")
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_schema_lists_all_triples_methods(self):
+        triples = self.get_schema().json()["paths"]["/triples"]
+
+        for method in ["get", "post", "patch", "delete"]:
+            with self.subTest(method=method):
+                self.assertIn(method, triples)

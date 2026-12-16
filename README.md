@@ -58,6 +58,9 @@ On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random 
 
 ## Triples API
 
+Interactive API docs (Swagger UI): http://localhost:8000/docs, the OpenAPI schema is at
+`/schema`.
+
 Every write is stored as a changeset. The response is the changeset with the
 triples that really changed.
 

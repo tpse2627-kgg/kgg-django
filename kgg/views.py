@@ -9,6 +9,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import load_history, save_changeset
+from .schema import (
+    add_triples_schema,
+    delete_triples_schema,
+    list_triples_schema,
+    replace_triple_schema,
+)
 from .serializers import (
     ChangesetSerializer,
     TripleSerializer,
@@ -44,11 +50,13 @@ def health(request):
 
 
 class TriplesView(APIView):
+    @list_triples_schema
     def get(self, request):
         """List all triples."""
         triples = get_graph().store.triples()
         return Response(TripleSerializer(triples, many=True).data)
 
+    @add_triples_schema
     def post(self, request):
         """Add triples and return the changeset of what was really added."""
         body = TriplesWriteSerializer(data=request.data)
@@ -64,6 +72,7 @@ class TriplesView(APIView):
         )
         return _write(changeset, status_code)
 
+    @replace_triple_schema
     def patch(self, request):
         """Replace one triple by another in a single changeset."""
         body = TripleUpdateSerializer(data=request.data)
@@ -80,6 +89,7 @@ class TriplesView(APIView):
             return _bad_request(error)
         return _write(changeset)
 
+    @delete_triples_schema
     def delete(self, request):
         """Delete triples and return the changeset of what was really removed."""
         body = TriplesWriteSerializer(data=request.data)
