@@ -130,9 +130,7 @@ class ParallelRequestsTests(APISimpleTestCase):
 
     def test_update_is_in_the_history_before_the_next_write_is_stored(self):
         send("post", triples=[triple("old")])
-        self.assert_in_history_before_the_next_write(
-            "patch", old=triple("old"), new=triple("new")
-        )
+        self.assert_in_history_before_the_next_write("patch", old=triple("old"), new=triple("new"))
 
     def test_delete_is_in_the_history_before_the_next_write_is_stored(self):
         send("post", triples=[triple("old")])

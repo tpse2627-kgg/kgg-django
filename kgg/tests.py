@@ -163,11 +163,10 @@ class StoredHistoryTests(SimpleTestCase):
         )
 
     def test_order_continues_over_several_restarts(self):
-        changesets = [
-            changeset(added=[Triple(ALICE, NAME, Literal(str(i)))]) for i in range(12)
-        ]
-        for cs in changesets:
-            self.store.apply(cs)
+        changesets = [changeset(added=[Triple(ALICE, NAME, Literal(str(i)))]) for i in range(12)]
+        for start in (0, 4, 8):
+            for cs in changesets[start : start + 4]:
+                self.store.apply(cs)
             self.restart()
 
         self.assertEqual(self.store.load_history(), changesets)
@@ -193,7 +192,7 @@ class StoredHistoryTests(SimpleTestCase):
 
     def test_author_and_source_load_back_equal(self):
         self.assert_loads_back(
-            changeset(added=[ALICE_NAME], author='a "b"\r\nc\\ \'d\'', source="x\n\"y\".ttl"),
+            changeset(added=[ALICE_NAME], author="a \"b\"\r\nc\\ 'd'", source='x\n"y".ttl'),
             changeset(added=[ALICE_AGE], author="Jörg\u00a0🚚", source=""),
         )
 
@@ -409,9 +408,7 @@ class TriplesApiTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            self.client.get("/triples").json(), [self.triple("Alice Smith")]
-        )
+        self.assertEqual(self.client.get("/triples").json(), [self.triple("Alice Smith")])
 
     def test_update_of_a_missing_triple_is_404(self):
         response = self.client.patch(
