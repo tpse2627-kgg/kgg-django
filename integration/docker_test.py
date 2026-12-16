@@ -79,7 +79,10 @@ class DockerTests(unittest.TestCase):
 
         self.assertCountEqual(request("GET", "/triples"), [NEW_NAME, KNOWS_CAROL])
         # The API does not list the history yet, so count it in the container: one per write.
-        check = "from kgg.models import ChangesetRecord as C; assert C.objects.count() == 3"
+        check = (
+            "from kgg.models import ChangesetRecord; "
+            "n = ChangesetRecord.objects.count(); assert n == 3, n"
+        )
         compose("exec", "-T", "django", "python", "manage.py", "shell", "-c", check)
 
 
