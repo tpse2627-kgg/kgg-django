@@ -24,3 +24,11 @@ jobs:
         run: ruff check .
       - name: Test (Django)
         run: python manage.py test
+
+  integration-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test (Docker)
+        run: python3 integration/docker_test.py
