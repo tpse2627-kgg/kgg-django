@@ -8,6 +8,7 @@ history as an LDES graph in the store (#26).
 import tempfile
 
 import pyoxigraph as ox
+from django.conf import settings
 from django.test import override_settings
 from kgg_core import graph_from_ldes
 from kgg_core.ldes import TREE
@@ -299,7 +300,8 @@ class HistoryTests(TriplesApiTestCase):
         self.add(ALICE_NAME)
         get_store()._store.remove_graph(ox.NamedNode("urn:kgg:history"))
 
-        self.assert_every_request_fails("delete data/ and db.sqlite3")
+        # The path is configurable, so the message names the folder that is really used.
+        self.assert_every_request_fails(f"delete the folder {settings.KGG_STORE_PATH} and")
         self.assertEqual(len(get_store()), 1)
         self.assertEqual(self.changesets(), 0)
 
