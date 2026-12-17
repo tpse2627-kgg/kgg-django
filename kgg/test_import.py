@@ -6,14 +6,13 @@ from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 
+import pyoxigraph as ox
 from django.core.management import CommandError, call_command
-from django.db import connection
-from django.test import TestCase
+from django.test import SimpleTestCase
 from kgg_core import Triple
 from kgg_core.replay import replay
 from rdflib import RDF, XSD, Literal, URIRef
 
-from kgg.models import load_history
 from kgg.store import OxigraphGraphStore, get_store
 from kgg.views import get_graph
 
@@ -23,7 +22,7 @@ A = URIRef("http://example.org/a")
 P = URIRef("http://example.org/p")
 
 
-class ImportRdfTests(TestCase):
+class ImportRdfTests(SimpleTestCase):
     def setUp(self):
         self.directory = self.temp_dir()
         self.store_path = self.temp_dir()
@@ -54,12 +53,15 @@ class ImportRdfTests(TestCase):
         call_command("import_rdf", *map(str, paths), author=author, stdout=out)
         return out.getvalue()
 
+    def history(self):
+        return get_store().load_history()
+
     def stored(self):
         return set(get_store().triples())
 
     def assert_nothing_imported(self):
         self.assertEqual(self.stored(), set())
-        self.assertEqual(load_history(), [])
+        self.assertEqual(self.history(), [])
 
     def bnode(self, path, number):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -106,7 +108,7 @@ class ImportRdfTests(TestCase):
 
         output = self.run_import(first, second, author="bob")
 
-        (changeset,) = load_history()
+        (changeset,) = self.history()
         self.assertEqual(changeset.author, "bob")
         self.assertEqual(changeset.source, "first.nt, second.ttl")
         self.assertEqual(
@@ -118,7 +120,7 @@ class ImportRdfTests(TestCase):
     def test_graph_rebuilt_from_the_history_equals_the_store(self):
         self.run_import(DBLP_SAMPLE)
 
-        rebuilt = replay(load_history(), datetime.now(UTC))
+        rebuilt = replay(self.history(), datetime.now(UTC))
 
         self.assertEqual(set(rebuilt.triples()), self.stored())
 
@@ -219,14 +221,28 @@ class ImportRdfTests(TestCase):
             self.run_import(DBLP_SAMPLE, author=" ")
         self.assert_nothing_imported()
 
-    def test_missing_table_asks_for_migrate_and_leaves_the_store_empty(self):
-        with connection.cursor() as cursor:
-            cursor.execute("DROP TABLE kgg_changesetrecord")
+    def test_store_without_a_history_says_what_to_do_and_is_not_changed(self):
+        old = Triple(A, P, Literal("from before #26"))
+        get_store().add([old])
 
-        with self.assertRaisesRegex(CommandError, "manage.py migrate"):
+        with self.assertRaisesRegex(CommandError, "delete the folder"):
             self.run_import(DBLP_SAMPLE)
 
-        self.assertEqual(self.stored(), set())
+        self.assertEqual(self.stored(), {old})
+        self.assertEqual(self.history(), [])
+
+    def test_damaged_history_is_an_error_and_imports_nothing(self):
+        path = self.file("first.nt", f'<{A}> <{P}> "first" .\n')
+        self.run_import(path)
+        before = self.stored()
+        history = ox.NamedNode("urn:kgg:history")
+        for quad in get_store()._store.quads_for_pattern(history, None, None, history):
+            get_store()._store.remove(quad)  # the changeset stays, but is in no stream
+
+        with self.assertRaisesRegex(CommandError, "cannot read the history.*not a member"):
+            self.run_import(DBLP_SAMPLE)
+
+        self.assertEqual(self.stored(), before)
 
     def test_store_opened_by_a_running_server_asks_to_stop_it(self):
         server = OxigraphGraphStore(str(self.store_path))
@@ -235,4 +251,4 @@ class ImportRdfTests(TestCase):
             self.run_import(DBLP_SAMPLE)
 
         self.assertEqual(len(server), 0)
-        self.assertEqual(load_history(), [])
+        self.assertEqual(server.load_history(), [])
