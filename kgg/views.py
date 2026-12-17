@@ -37,7 +37,8 @@ def _load_graph() -> KnowledgeGraph:
             "The graph store has triples but no history. It was probably written by an older "
             "version, which kept the history in SQLite. Old data is not converted: stop the "
             f"server, delete the folder {settings.KGG_STORE_PATH} and run 'python manage.py "
-            "migrate'. With Docker, run 'docker compose down -v'."
+            "migrate'. With Docker, run 'docker compose down -v'. To keep the old history, copy "
+            "db.sqlite3 first."
         )
     return graph
 
