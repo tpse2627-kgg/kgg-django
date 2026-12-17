@@ -34,10 +34,10 @@ def _load_graph() -> KnowledgeGraph:
     if not graph.history and any(store.triples()):
         # Not a ValueError: the views answer 400 for those.
         raise RuntimeError(
-            f"The store in {settings.KGG_STORE_PATH} has triples but no history. It was "
-            "probably written by an older version, which kept the history in SQLite. Old data "
-            "is not converted: stop the server, delete data/ and db.sqlite3 and run "
-            "'python manage.py migrate'. With Docker, run 'docker compose down -v'."
+            "The graph store has triples but no history. It was probably written by an older "
+            "version, which kept the history in SQLite. Old data is not converted: stop the "
+            f"server, delete the folder {settings.KGG_STORE_PATH} and run 'python manage.py "
+            "migrate'. With Docker, run 'docker compose down -v'."
         )
     return graph
 
