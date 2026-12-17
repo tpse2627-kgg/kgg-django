@@ -275,7 +275,7 @@ class HistoryTests(TriplesApiTestCase):
         self.assertEqual(len(before), 4)
         self.assertEqual(get_graph().history, before)
 
-    def assert_every_request_fails(self, message):
+    def assert_every_request_fails(self, *messages):
         """Check for a 500, not a 400: the request is fine, the data on the server is not."""
         self.restart()
         self.client.raise_request_exception = False
@@ -292,7 +292,8 @@ class HistoryTests(TriplesApiTestCase):
                     response = send(self.url, body, format="json")
 
                 self.assertEqual(response.status_code, 500)
-                self.assertIn(message, logs.output[0])
+                for message in messages:
+                    self.assertIn(message, logs.output[0])
 
     @override_settings(DEBUG=False)
     def test_triples_without_a_history_are_an_error(self):
@@ -301,8 +302,10 @@ class HistoryTests(TriplesApiTestCase):
         get_store()._store.remove_graph(ox.NamedNode("urn:kgg:history"))
 
         # The path is configurable, so the message names the folder that is really used.
-        self.assert_every_request_fails(f"delete the folder {settings.KGG_STORE_PATH} and")
-        self.assert_every_request_fails("copy db.sqlite3 first")
+        self.assert_every_request_fails(
+            f"delete the folder {settings.KGG_STORE_PATH} and",
+            "copy db.sqlite3 first",
+        )
         self.assertEqual(len(get_store()), 1)
         self.assertEqual(self.changesets(), 0)
 
