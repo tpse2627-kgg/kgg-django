@@ -302,6 +302,7 @@ class HistoryTests(TriplesApiTestCase):
 
         # The path is configurable, so the message names the folder that is really used.
         self.assert_every_request_fails(f"delete the folder {settings.KGG_STORE_PATH} and")
+        self.assert_every_request_fails("copy db.sqlite3 first")
         self.assertEqual(len(get_store()), 1)
         self.assertEqual(self.changesets(), 0)
 
