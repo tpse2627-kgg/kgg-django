@@ -2,6 +2,7 @@ import tempfile
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
@@ -120,6 +121,18 @@ def changeset(added=(), removed=(), author="alice", source=None, timestamp=None)
         timestamp=timestamp or datetime(2026, 11, 29, 12, 0, 0, 123456, tzinfo=UTC),
         source=source,
     )
+
+
+class GetStoreTests(SimpleTestCase):
+    def test_missing_parent_folders_are_created(self):
+        # data/ is not in git, and pyoxigraph only creates the last folder itself.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        get_store.cache_clear()
+        self.addCleanup(get_store.cache_clear)
+
+        with self.settings(KGG_STORE_PATH=Path(directory.name) / "data" / "store"):
+            self.assertEqual(len(get_store()), 0)
 
 
 class ChangesetStorageTests(TestCase):
