@@ -24,6 +24,9 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('health', views.health),
     path('triples', views.TriplesView.as_view()),
+    path('history', views.HistoryView.as_view()),
+    path('diff', views.DiffView.as_view()),
+    path('ldes', views.LdesView.as_view()),
     path('schema', SpectacularAPIView.as_view(), name='schema'),
     path('docs', SpectacularSwaggerView.as_view(url_name='schema'), name='docs'),
 ]
