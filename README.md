@@ -158,12 +158,12 @@ For example data, download records from [dblp](https://dblp.org/db/journals/ncn/
 
 ### Import with Docker
 
-The graph store is in the volume and your files are not in the container. So stop the app, then start a container just for the import, with the folder of the files mounted (here `dblp` in the current folder). `migrate` is needed because it otherwise only runs when the server starts:
+The graph store is in the volume and your files are not in the container. So stop the app, then start a container just for the import, with the folder of the files mounted (here `dblp` in the current folder):
 
 ```
 docker compose down
 docker compose build
-docker compose run --rm -v "${PWD}/dblp:/import:ro" django sh -c "python manage.py migrate && python manage.py import_rdf /import/*.nt --author alice"
+docker compose run --rm -v "${PWD}/dblp:/import:ro" django sh -c "python manage.py import_rdf /import/*.nt --author alice"
 docker compose up
 ```
 
@@ -171,9 +171,9 @@ Do not use `docker compose down -v` here, it deletes the data.
 
 ### Start with empty data
 
-Stop the server, delete the folder `data/` and the file `db.sqlite3` **together**, then run `python manage.py migrate`. The graph is in `data/` and its history in `db.sqlite3`: if you delete only one of them, they do not match any more. This also deletes the admin users.
+Stop the server and delete the folder of the graph store (`data/store/`, or the one in `KGG_STORE_PATH`). It holds the graph and its history. `db.sqlite3` can stay, it only holds the admin users.
 
-With Docker, `docker compose down -v` deletes both.
+With Docker, run `docker compose down -v`. This also deletes the admin users.
 
 ## Run with Docker
 
