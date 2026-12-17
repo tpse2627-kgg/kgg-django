@@ -1,0 +1,16 @@
+# Part of https://dblp.org/rec/journals/ncn/DivyaA26.nt, license CC0 (https://creativecommons.org/publicdomain/zero/1.0/)
+<https://dblp.org/rec/journals/ncn/DivyaA26> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://dblp.org/rdf/schema#Article> .
+<https://dblp.org/rec/journals/ncn/DivyaA26> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://dblp.org/rdf/schema#Publication> .
+<https://dblp.org/rec/journals/ncn/DivyaA26> <https://dblp.org/rdf/schema#title> "Optimized iterative neural network-based notch fractal metasurface antenna for 5th generation midband applications." .
+<https://dblp.org/rec/journals/ncn/DivyaA26> <https://dblp.org/rdf/schema#numberOfCreators> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<https://dblp.org/rec/journals/ncn/DivyaA26> <https://dblp.org/rdf/schema#hasSignature> _:Sig_0755a78f5d117a89163b761f756faf9b_1 .
+_:Sig_0755a78f5d117a89163b761f756faf9b_1 <https://dblp.org/rdf/schema#signatureDblpName> "S. Divya" .
+_:Sig_0755a78f5d117a89163b761f756faf9b_1 <https://dblp.org/rdf/schema#signatureCreator> <https://dblp.org/pid/93/9993> .
+_:Sig_0755a78f5d117a89163b761f756faf9b_1 <https://dblp.org/rdf/schema#signatureOrdinal> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Sig_0755a78f5d117a89163b761f756faf9b_1 <https://dblp.org/rdf/schema#signaturePublication> <https://dblp.org/rec/journals/ncn/DivyaA26> .
+<https://dblp.org/rec/journals/ncn/DivyaA26> <https://dblp.org/rdf/schema#hasSignature> _:Sig_0755a78f5d117a89163b761f756faf9b_2 .
+_:Sig_0755a78f5d117a89163b761f756faf9b_2 <https://dblp.org/rdf/schema#signatureDblpName> "S. Anila" .
+_:Sig_0755a78f5d117a89163b761f756faf9b_2 <https://dblp.org/rdf/schema#signatureCreator> <https://dblp.org/pid/46/8012> .
+_:Sig_0755a78f5d117a89163b761f756faf9b_2 <https://dblp.org/rdf/schema#signatureOrdinal> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Sig_0755a78f5d117a89163b761f756faf9b_2 <https://dblp.org/rdf/schema#signaturePublication> <https://dblp.org/rec/journals/ncn/DivyaA26> .
+<https://dblp.org/rec/journals/ncn/DivyaA26> <https://dblp.org/rdf/schema#yearOfPublication> "2026"^^<http://www.w3.org/2001/XMLSchema#gYear> .

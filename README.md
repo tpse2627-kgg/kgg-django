@@ -139,6 +139,42 @@ curl -X DELETE localhost:8000/triples -H "Content-Type: application/json" -d '{
 Invalid input returns 400 with a message. On Windows PowerShell use `curl.exe`
 and put the JSON in a file: `--data-binary "@body.json"`.
 
+## Import RDF files
+
+Imports N-Triples (`.nt`) and Turtle (`.ttl`) files as one changeset, with the file names as its source. Stop the server first, because only one process can open the graph store:
+
+```
+python manage.py import_rdf <file> [<file> ...] --author alice
+```
+
+PowerShell does not expand `*.nt`. To import a whole folder there, use `(Get-ChildItem dblp\*.nt).FullName` as the files.
+
+- If one file is invalid, nothing is imported. The message names the file and the line.
+- Importing the same file again adds nothing.
+- Blank nodes (nodes without an IRI) become `urn:kgg:bnode:<hash of the file>:<number>`. If the file changes, its blank nodes get new IRIs, so importing the new version adds them again next to the old ones.
+- Datatypes and language tags are kept in the graph, but the Triples API does not show them yet.
+
+For example data, download records from [dblp](https://dblp.org/db/journals/ncn/index.html) (license CC0), e.g. `https://api.dblp.org/v1/rec/journals/ncn/DivyaA26.nt`.
+
+### Import with Docker
+
+The graph store is in the volume and your files are not in the container. So stop the app, then start a container just for the import, with the folder of the files mounted (here `dblp` in the current folder). `migrate` is needed because it otherwise only runs when the server starts:
+
+```
+docker compose down
+docker compose build
+docker compose run --rm -v "${PWD}/dblp:/import:ro" django sh -c "python manage.py migrate && python manage.py import_rdf /import/*.nt --author alice"
+docker compose up
+```
+
+Do not use `docker compose down -v` here, it deletes the data.
+
+### Start with empty data
+
+Stop the server, delete the folder `data/` and the file `db.sqlite3` **together**, then run `python manage.py migrate`. The graph is in `data/` and its history in `db.sqlite3`: if you delete only one of them, they do not match any more. This also deletes the admin users.
+
+With Docker, `docker compose down -v` deletes both.
+
 ## Run with Docker
 
 Requires Docker with Compose. One command builds and starts everything:
