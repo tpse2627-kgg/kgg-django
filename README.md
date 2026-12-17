@@ -71,7 +71,7 @@ The history used to be in `db.sqlite3`. Old data is not converted, so you start 
 4. Delete the folder of the graph store (`data/store/`, or the one in `KGG_STORE_PATH`). Until then `/triples` returns 500 and the log says which folder to delete. `db.sqlite3` can stay, it only holds the admin users.
 5. Run `python manage.py migrate`.
 
-With Docker, run `docker compose down -v`, `docker compose build --no-cache` and `docker compose up`. This also deletes the admin users.
+With Docker, run `docker compose down -v`, `docker compose build --no-cache` and `docker compose up`. This also deletes the admin users. To keep the old history, run `docker compose cp django:/app/data/db.sqlite3 .` before that.
 
 On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random value) and `DJANGO_DEBUG=false`. Without them, development defaults are used.
 
