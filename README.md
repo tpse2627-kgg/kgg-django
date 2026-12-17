@@ -56,7 +56,22 @@ The knowledge graph is kept on disk with [pyoxigraph](https://pyoxigraph.readthe
 
 The store holds two graphs: the current graph, and the history of all changes as an LDES stream that only grows (named graph `urn:kgg:history`). Both are written in one transaction, so they always match. The format is described in [decision 0004](https://github.com/tpse2627-kgg/kgg-core/blob/develop/docs/decisions/0004-ldes-event-stream.md). The history is not in the Django admin. Only one process can open the store, so stop the server before another command uses it.
 
-**Data from before this change:** the history used to be in `db.sqlite3` and is not converted. If `/triples` returns 500 and the log says that the store has triples but no history, stop the server, delete `data/` and `db.sqlite3` once and run `python manage.py migrate` again. This deletes all local data, also admin users. With Docker, run `docker compose down -v`.
+### Update from an older version
+
+The history used to be in `db.sqlite3`. Old data is not converted, so you start with an empty graph:
+
+1. Stop the server.
+2. **To keep the old history, copy `db.sqlite3` first.** `migrate` deletes the history in it for good.
+3. Install kgg-core again. pip does not notice the change, because the version number is the same:
+
+   ```
+   pip install --force-reinstall --no-deps "kgg-core @ git+https://github.com/tpse2627-kgg/kgg-core.git@develop#subdirectory=core"
+   ```
+
+4. Delete the folder of the graph store (`data/store/`, or the one in `KGG_STORE_PATH`). Until then `/triples` returns 500 and the log says which folder to delete. `db.sqlite3` can stay, it only holds the admin users.
+5. Run `python manage.py migrate`.
+
+With Docker, run `docker compose down -v`, `docker compose build --no-cache` and `docker compose up`. This also deletes the admin users.
 
 On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random value) and `DJANGO_DEBUG=false`. Without them, development defaults are used.
 
