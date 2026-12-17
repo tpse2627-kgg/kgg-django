@@ -2,6 +2,7 @@ import tempfile
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from unittest import mock
 
 import pyoxigraph as ox
@@ -358,6 +359,18 @@ class FailingStore:
         else:
             self.after -= 1
         self.store.update(sparql)
+
+
+class GetStoreTests(SimpleTestCase):
+    def test_missing_parent_folders_are_created(self):
+        # data/ is not in git, and pyoxigraph only creates the last folder itself.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        get_store.cache_clear()
+        self.addCleanup(get_store.cache_clear)
+
+        with self.settings(KGG_STORE_PATH=Path(directory.name) / "data" / "store"):
+            self.assertEqual(len(get_store()), 0)
 
 
 class DatabaseTests(TestCase):

@@ -8,6 +8,7 @@ import dataclasses
 import threading
 from collections.abc import Iterable, Iterator
 from functools import cache
+from pathlib import Path
 
 import pyoxigraph as ox
 from django.conf import settings
@@ -171,4 +172,6 @@ class OxigraphGraphStore(GraphStore):
 @cache
 def get_store() -> OxigraphGraphStore:
     """Return the store at ``settings.KGG_STORE_PATH``, opened once per process."""
+    # pyoxigraph only creates the last folder itself, and data/ is not in git.
+    Path(settings.KGG_STORE_PATH).parent.mkdir(parents=True, exist_ok=True)
     return OxigraphGraphStore(str(settings.KGG_STORE_PATH))
