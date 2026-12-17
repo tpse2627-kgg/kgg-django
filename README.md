@@ -139,6 +139,50 @@ curl -X DELETE localhost:8000/triples -H "Content-Type: application/json" -d '{
 Invalid input returns 400 with a message. On Windows PowerShell use `curl.exe`
 and put the JSON in a file: `--data-binary "@body.json"`.
 
+## History API
+
+Read-only views of the history. Timestamps are ISO 8601 with a timezone, e.g.
+`2026-12-06T20:00:00Z`. Write `+01:00` as `%2B01:00` in a URL, a plain `+`
+becomes a space. Invalid parameters return 400 with a message.
+
+All changesets, oldest first, in the same form as the responses above:
+
+```
+curl localhost:8000/history
+```
+
+Only the changesets that added or removed a triple of a subject, or one triple
+(in JSON as above, URL-encoded). Give one of the two:
+
+```
+curl -G localhost:8000/history --data-urlencode "subject=http://example.org/alice"
+curl -G localhost:8000/history --data-urlencode 'triple={"subject": "http://example.org/alice",
+  "predicate": "http://xmlns.com/foaf/0.1/name", "object": "Alice", "object_type": "literal"}'
+```
+
+What changed after `from`, up to and including `to`, as `{"added": [...], "removed": [...]}`.
+Each is a changeset id (the graph right after it) or a timestamp. Without `from`
+it starts at the empty graph, without `to` it ends at the current graph. An
+unknown changeset id returns 404:
+
+```
+curl "localhost:8000/diff?from=3f2b8c1e-6d4a-4e2b-9a57-1c0d2e3f4a5b&to=2026-12-06T20:00:00Z"
+```
+
+The triples at a point in time, in the same form as `GET /triples`:
+
+```
+curl "localhost:8000/triples?at=2026-12-06T20:00:00Z"
+```
+
+The history as a [Linked Data Event Stream](https://w3id.org/ldes/specification), in
+N-Triples, 100 changesets per page. `/ldes` redirects to `/ldes?page=1`, a full page
+links to the next one. A page past the last one returns 404:
+
+```
+curl -L localhost:8000/ldes
+```
+
 ## Import RDF files
 
 Imports N-Triples (`.nt`) and Turtle (`.ttl`) files as one changeset, with the file names as its source. Stop the server first, because only one process can open the graph store:

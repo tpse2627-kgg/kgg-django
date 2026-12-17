@@ -149,7 +149,8 @@ REST_FRAMEWORK = {
 
 SPECTACULAR_SETTINGS = {
     'TITLE': 'KGG API',
-    'DESCRIPTION': 'REST API of the Knowledge Graph Generator: read and change triples. '
+    'DESCRIPTION': 'REST API of the Knowledge Graph Generator: read and change triples '
+    'and read their history. '
     'Every write is stored as a changeset.',
     'VERSION': '0.1.0',
     # /schema is only the documentation file, not part of the API: leave it out of the list

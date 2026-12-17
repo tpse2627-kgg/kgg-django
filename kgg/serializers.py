@@ -63,6 +63,13 @@ class ChangesetSerializer(serializers.Serializer):
     removed = TripleSerializer(many=True)
 
 
+class GraphDiffSerializer(serializers.Serializer):
+    """Response body of /diff: the net change between two points in the history."""
+
+    added = TripleSerializer(many=True)
+    removed = TripleSerializer(many=True)
+
+
 class ErrorSerializer(serializers.Serializer):
     """Response body of an error: a message that explains what went wrong."""
 
