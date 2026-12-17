@@ -5,11 +5,9 @@ from pathlib import Path
 
 import pyoxigraph as ox
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DatabaseError
 from kgg_core import Changeset, Triple
 from rdflib import URIRef
 
-from kgg.models import save_changeset
 from kgg.store import _from_ox
 from kgg.views import get_graph
 
@@ -65,10 +63,7 @@ def read_triples(path: Path) -> list[Triple]:
 
 
 def write(triples: set[Triple], *, author: str, source: str) -> Changeset:
-    """Add *triples* to the graph as one changeset and save it in the history.
-
-    This is the only place of the import that touches the graph and the history.
-    """
+    """Add *triples* to the graph as one changeset; the store writes its history too."""
     try:
         graph = get_graph()
     except OSError as error:
@@ -76,13 +71,6 @@ def write(triples: set[Triple], *, author: str, source: str) -> Changeset:
             "cannot open the graph store. Stop the server first if it is running. "
             f"({str(error).strip()})"
         ) from error
-    except DatabaseError as error:
-        raise CommandError(
-            f"cannot read the history. Run 'python manage.py migrate' first. ({error})"
-        ) from error
-    changeset = graph.add(triples, author=author, source=source)
-    # An empty changeset is saved too, as in the API, so its id stays used.
-    # shortcut: not atomic with the write to the store, as in _write() in kgg.views. #26
-    # stores both in one transaction.
-    save_changeset(changeset)
-    return changeset
+    except (RuntimeError, ValueError) as error:  # no history or a damaged one
+        raise CommandError(f"cannot read the history. ({error})") from error
+    return graph.add(triples, author=author, source=source)

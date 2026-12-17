@@ -1,14 +1,21 @@
 """API tests for the /triples endpoints (#7).
 
 They add to ``TriplesApiTests`` in tests.py: these cover the remaining
-error cases, the changeset of every write and a server restart.
+error cases, the changeset of every write and a server restart, with the
+history as an LDES graph in the store (#26).
 """
 
 import tempfile
 
+import pyoxigraph as ox
+from django.conf import settings
+from django.test import override_settings
+from kgg_core import graph_from_ldes
+from kgg_core.ldes import TREE
+from rdflib import URIRef
+from rdflib.compare import isomorphic
 from rest_framework.test import APITestCase
 
-from kgg.models import ChangesetRecord
 from kgg.store import get_store
 from kgg.views import get_graph
 
@@ -54,7 +61,7 @@ class TriplesApiTestCase(APITestCase):
         return self.client.get(self.url).json()
 
     def changesets(self):
-        return ChangesetRecord.objects.count()
+        return len(get_store().load_history())
 
 
 class GetTriplesTests(TriplesApiTestCase):
@@ -78,10 +85,10 @@ class PostTriplesTests(TriplesApiTestCase):
             self.url, {"author": "bob", "triples": [ALICE_NAME]}, format="json"
         )
 
-        record = ChangesetRecord.objects.get()
-        self.assertEqual(response.json()["id"], str(record.changeset_id))
+        [stored] = get_store().load_history()
+        self.assertEqual(response.json()["id"], str(stored.id))
         self.assertEqual(response.json()["author"], "bob")
-        self.assertEqual(record.author, "bob")
+        self.assertEqual(stored.author, "bob")
 
     def test_invalid_input_returns_400(self):
         cases = {
@@ -198,3 +205,116 @@ class DeleteTriplesTests(TriplesApiTestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.changesets(), 0)
+
+
+class HistoryTests(TriplesApiTestCase):
+    """The history in the store fits the current graph, also after a restart."""
+
+    stream = URIRef("http://testserver/ldes")
+
+    def write_something(self):
+        """Use every kind of write, also one that changes nothing."""
+        nbsp = {**ALICE_KNOWS_BOB, "object": "http://example.org/a\u00a0b"}
+        self.add(ALICE_NAME, ALICE_KNOWS_BOB, nbsp)
+        self.add(ALICE_NAME)
+        update = {"author": 'b "o"\nb', "old": ALICE_NAME, "new": ALICE_NEW_NAME}
+        self.client.patch(self.url, update, format="json")
+        delete = {"author": "alice", "triples": [ALICE_KNOWS_BOB]}
+        self.client.delete(self.url, delete, format="json")
+
+    def page(self, number):
+        return get_graph().ldes_page(
+            number,
+            stream_iri=self.stream,
+            graph_iri=URIRef("http://testserver/triples"),
+            page_size=2,
+        )
+
+    def fetch(self, address):
+        number = int(address.removeprefix(f"{self.stream}?page="))
+        return self.page(number).serialize(format="nt", encoding="utf-8")
+
+    def test_history_is_the_same_after_a_restart(self):
+        self.write_something()
+        before = get_graph().history
+
+        self.restart()
+
+        self.assertEqual(len(before), 3)
+        self.assertEqual(get_graph().history, before)
+        self.assertEqual(self.changesets(), 4)  # with the empty one
+
+    def test_graph_rebuilt_from_the_stream_is_the_current_graph(self):
+        self.write_something()
+        for when in ("before a restart", "after a restart"):
+            with self.subTest(when):
+                rebuilt = graph_from_ldes(self.fetch, f"{self.stream}?page=1")
+
+                self.assertEqual(len(rebuilt), 2)
+                self.assertEqual(set(rebuilt.triples()), set(get_graph().store.triples()))
+            self.restart()
+
+    def test_stream_pages_are_the_same_after_a_restart(self):
+        self.write_something()
+        before = [self.page(1), self.page(2)]
+
+        self.restart()
+
+        # Not ==, because the blank nodes are new every time.
+        for number, page in enumerate(before, start=1):
+            self.assertTrue(isomorphic(self.page(number), page), f"page {number}")
+
+    def test_writes_after_a_restart_continue_the_history(self):
+        self.write_something()
+        self.restart()
+        self.add(ALICE_NAME)
+        before = get_graph().history
+
+        self.restart()
+
+        self.assertEqual(len(before), 4)
+        self.assertEqual(get_graph().history, before)
+
+    def assert_every_request_fails(self, *messages):
+        """Check for a 500, not a 400: the request is fine, the data on the server is not."""
+        self.restart()
+        self.client.raise_request_exception = False
+        update = {"author": "alice", "old": ALICE_NAME, "new": ALICE_NEW_NAME}
+        write = {"author": "alice", "triples": [ALICE_NAME]}
+        for send, body in (
+            (self.client.get, None),
+            (self.client.post, write),
+            (self.client.patch, update),
+            (self.client.delete, write),
+        ):
+            with self.subTest(send.__name__):
+                with self.assertLogs("django.request", "ERROR") as logs:
+                    response = send(self.url, body, format="json")
+
+                self.assertEqual(response.status_code, 500)
+                for message in messages:
+                    self.assertIn(message, logs.output[0])
+
+    @override_settings(DEBUG=False)
+    def test_triples_without_a_history_are_an_error(self):
+        # Data from before #26: the history was in SQLite, so the store has only triples.
+        self.add(ALICE_NAME)
+        get_store()._store.remove_graph(ox.NamedNode("urn:kgg:history"))
+
+        # The path is configurable, so the message names the folder that is really used.
+        self.assert_every_request_fails(
+            f"delete the folder {settings.KGG_STORE_PATH} and",
+            "copy db.sqlite3 first",
+        )
+        self.assertEqual(len(get_store()), 1)
+        self.assertEqual(self.changesets(), 0)
+
+    @override_settings(DEBUG=False)
+    def test_damaged_history_is_an_error(self):
+        self.add(ALICE_NAME)
+        self.add(ALICE_KNOWS_BOB)
+        history = ox.NamedNode("urn:kgg:history")
+        first = ox.NamedNode(f"urn:uuid:{get_graph().history[0].id}")
+        get_store()._store.remove(ox.Quad(history, ox.NamedNode(TREE.member), first, history))
+
+        self.assert_every_request_fails("position 1 is missing")

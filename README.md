@@ -54,6 +54,25 @@ Format your code with `ruff format .` before committing. The shared rules are in
 
 The knowledge graph is kept on disk with [pyoxigraph](https://pyoxigraph.readthedocs.io/), in `data/store/` by default. Set `KGG_STORE_PATH` to put it elsewhere. In code, get the store with `kgg.store.get_store()`.
 
+The store holds two graphs: the current graph, and the history of all changes as an LDES stream that only grows (named graph `urn:kgg:history`). Both are written in one transaction, so they always match. The format is described in [decision 0004](https://github.com/tpse2627-kgg/kgg-core/blob/develop/docs/decisions/0004-ldes-event-stream.md). The history is not in the Django admin. Only one process can open the store, so stop the server before another command uses it.
+
+### Update from an older version
+
+The history used to be in `db.sqlite3`. Old data is not converted, so you start with an empty graph:
+
+1. Stop the server.
+2. **To keep the old history, copy `db.sqlite3` first.** `migrate` deletes the history in it for good.
+3. Install kgg-core again. pip does not notice the change, because the version number is the same:
+
+   ```
+   pip install --force-reinstall --no-deps "kgg-core @ git+https://github.com/tpse2627-kgg/kgg-core.git@develop#subdirectory=core"
+   ```
+
+4. Delete the folder of the graph store (`data/store/`, or the one in `KGG_STORE_PATH`). Until then `/triples` returns 500 and the log says which folder to delete. `db.sqlite3` can stay, it only holds the admin users.
+5. Run `python manage.py migrate`.
+
+With Docker, run `docker compose down -v`, `docker compose build --no-cache` and `docker compose up`. This also deletes the admin users. To keep the old history, run `docker compose cp django:/app/data/db.sqlite3 .` before that.
+
 On a server, set the environment variables `DJANGO_SECRET_KEY` (a secret random value) and `DJANGO_DEBUG=false`. Without them, development defaults are used.
 
 ## Triples API
@@ -132,6 +151,7 @@ PowerShell does not expand `*.nt`. To import a whole folder there, use `(Get-Chi
 
 - If one file is invalid, nothing is imported. The message names the file, and the line if it is a syntax error.
 - Importing the same file again adds nothing.
+- One import should have at most about 100,000 triples, which take about 20 seconds and 1 GB of memory. Split larger data into several calls.
 - Blank nodes (nodes without an IRI) become `urn:kgg:bnode:<hash of the file>:<number>`. If the file changes, its blank nodes get new IRIs, so importing the new version adds them again next to the old ones.
 - Datatypes and language tags are kept in the graph, but the Triples API does not show them yet. So it cannot change or delete these literals (e.g. years and numbers) either.
 
@@ -139,12 +159,12 @@ For example data, download records from [dblp](https://dblp.org/db/journals/ncn/
 
 ### Import with Docker
 
-The graph store is in the volume and your files are not in the container. So stop the app, then start a container just for the import, with the folder of the files mounted (here `dblp` in the current folder). `migrate` is needed because it otherwise only runs when the server starts:
+The graph store is in the volume and your files are not in the container. So stop the app, then start a container just for the import, with the folder of the files mounted (here `dblp` in the current folder):
 
 ```
 docker compose down
 docker compose build
-docker compose run --rm -v "${PWD}/dblp:/import:ro" django sh -c "python manage.py migrate && python manage.py import_rdf /import/*.nt --author alice"
+docker compose run --rm -v "${PWD}/dblp:/import:ro" django sh -c "python manage.py import_rdf /import/*.nt --author alice"
 docker compose up
 ```
 
@@ -152,9 +172,9 @@ Do not use `docker compose down -v` here, it deletes the data.
 
 ### Start with empty data
 
-Stop the server, delete the folder `data/` and the file `db.sqlite3` **together**, then run `python manage.py migrate`. The graph is in `data/` and its history in `db.sqlite3`: if you delete only one of them, they do not match any more. This also deletes the admin users.
+Stop the server and delete the folder of the graph store (`data/store/`, or the one in `KGG_STORE_PATH`). It holds the graph and its history. `db.sqlite3` can stay, it only holds the admin users.
 
-With Docker, `docker compose down -v` deletes both.
+With Docker, run `docker compose down -v`. This also deletes the admin users.
 
 ## Run with Docker
 
@@ -170,7 +190,7 @@ The SQLite database and the graph store live in the volume `django-data`. They s
 
 After a change in kgg-core, run `docker compose build --no-cache` first; otherwise Docker reuses the old version.
 
-The integration test writes over the API, replaces the container and checks that the triples are still there. It runs on every pull request. To run it yourself, stop everything on port 8000 first (it uses its own volume, your data is safe):
+The integration test writes over the API, replaces the container and checks that the triples and their history are still there. It runs on every pull request. To run it yourself, stop everything on port 8000 first (it uses its own volume, your data is safe):
 
 ```
 python integration/docker_test.py

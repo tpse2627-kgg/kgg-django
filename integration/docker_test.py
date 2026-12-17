@@ -1,4 +1,4 @@
-"""Integration test: the app in Docker keeps its triples on disk (#16).
+"""Integration test: the app in Docker keeps its triples and their history on disk (#16).
 
 Needs Docker and a free port 8000. Not named ``test*.py``, so that
 ``manage.py test`` does not pick it up. Run it with::
@@ -75,15 +75,13 @@ class DockerTests(unittest.TestCase):
         request("DELETE", "/triples", {"triples": [KNOWS_BOB]})
 
         compose("down")
+        # The API does not list the history yet, so count it in a container: one per write.
+        # The server must not run, because only one process can open the store.
+        check = "from kgg.views import get_graph; n = len(get_graph().history); assert n == 3, n"
+        compose("run", "--rm", "-T", "django", "python", "manage.py", "shell", "-c", check)
         start()
 
         self.assertCountEqual(request("GET", "/triples"), [NEW_NAME, KNOWS_CAROL])
-        # The API does not list the history yet, so count it in the container: one per write.
-        check = (
-            "from kgg.models import ChangesetRecord; "
-            "n = ChangesetRecord.objects.count(); assert n == 3, n"
-        )
-        compose("exec", "-T", "django", "python", "manage.py", "shell", "-c", check)
 
 
 if __name__ == "__main__":
