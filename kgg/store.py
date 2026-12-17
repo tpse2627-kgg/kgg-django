@@ -147,6 +147,8 @@ class OxigraphGraphStore(GraphStore):
             effective = dataclasses.replace(changeset, added=added, removed=removed)
             position = None if effective.is_empty else self._position + 1
             # pyoxigraph prints a triple in N-Triples syntax, which SPARQL reads.
+            # shortcut: the whole changeset is one text in memory, about 1 GB for 100,000
+            # triples. Split larger imports, or write them with Store.extend().
             old = " ".join(f"{quads[t].triple} ." for t in removed)
             new = " ".join(f"{quads[t].triple} ." for t in added)
             entry = " ".join(f"{t} ." for t in _history_triples(effective, position))

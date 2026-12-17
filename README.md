@@ -151,6 +151,7 @@ PowerShell does not expand `*.nt`. To import a whole folder there, use `(Get-Chi
 
 - If one file is invalid, nothing is imported. The message names the file, and the line if it is a syntax error.
 - Importing the same file again adds nothing.
+- One import should have at most about 100,000 triples, which take about 20 seconds and 1 GB of memory. Split larger data into several calls.
 - Blank nodes (nodes without an IRI) become `urn:kgg:bnode:<hash of the file>:<number>`. If the file changes, its blank nodes get new IRIs, so importing the new version adds them again next to the old ones.
 - Datatypes and language tags are kept in the graph, but the Triples API does not show them yet. So it cannot change or delete these literals (e.g. years and numbers) either.
 
