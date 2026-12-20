@@ -6,6 +6,7 @@ from .serializers import (
     ChangesetSerializer,
     ErrorSerializer,
     GraphDiffSerializer,
+    TripleFilterSerializer,
     TripleSerializer,
     TriplesWriteSerializer,
     TripleUpdateSerializer,
@@ -65,11 +66,12 @@ BAD_REQUEST = OpenApiResponse(
 )
 
 
-BAD_PARAMETER = OpenApiResponse(ErrorSerializer, description="Invalid query parameter.")
-
 list_triples_schema = extend_schema(
     summary="List all triples",
+    description="Returns all triples, or only those that match the filters. "
+    "Filters can be combined, also with `at`. Values must be URL-encoded.",
     parameters=[
+        TripleFilterSerializer,
         OpenApiParameter(
             "at",
             OpenApiTypes.DATETIME,
@@ -77,7 +79,7 @@ list_triples_schema = extend_schema(
             "The timezone is required.",
         ),
     ],
-    responses={200: TripleSerializer(many=True), 400: BAD_PARAMETER},
+    responses={200: TripleSerializer(many=True), 400: BAD_REQUEST},
     examples=[
         OpenApiExample(
             "Two triples",
