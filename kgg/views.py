@@ -96,6 +96,9 @@ class TriplesView(APIView):
     @list_triples_schema
     def get(self, request):
         """List all triples, or those matching the filters, now or with ?at= at that time."""
+        repeated = [key for key, values in request.query_params.lists() if len(values) > 1]
+        if repeated:
+            return _bad_request(f"give each parameter only once: {', '.join(repeated)}")
         params = request.query_params.dict()
         at = params.pop("at", None)
         query = TripleFilterSerializer(data=params)
