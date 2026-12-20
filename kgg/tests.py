@@ -577,13 +577,35 @@ class TripleFilterTests(StoreTestCase):
             "object": EX + "page?x=1&y=2",
             "object_type": "iri",
         }
-        self.client.post(
+        response = self.client.post(
             "/triples", {"author": "alice", "triples": [triple]}, content_type="application/json"
         )
+        self.assertEqual(response.status_code, 201)
 
         # The test client URL-encodes the parameters, as curl --data-urlencode does.
         self.assert_found({"subject": EX + "a#b"}, [triple])
         self.assert_found({"object": EX + "page?x=1&y=2", "object_type": "iri"}, [triple])
+
+    def test_repeated_parameter_returns_400(self):
+        response = self.client.get("/triples", {"subject": [EX + "alice", EX + "bob"]})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("subject", response.json()["detail"])
+
+    def test_filters_work_with_at(self):
+        before_delete = datetime.now(UTC)
+        response = self.client.delete(
+            "/triples",
+            {"author": "alice", "triples": [BOB_NAME_JSON]},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+
+        self.assert_found({"predicate": EX + "name"}, [ALICE_NAME_JSON])
+        self.assert_found(
+            {"predicate": EX + "name", "at": before_delete.isoformat()},
+            [ALICE_NAME_JSON, BOB_NAME_JSON],
+        )
 
 
 class ApiDocsTests(SimpleTestCase):
@@ -610,3 +632,10 @@ class ApiDocsTests(SimpleTestCase):
         for method in ["get", "post", "patch", "delete"]:
             with self.subTest(method=method):
                 self.assertIn(method, triples)
+
+    def test_schema_documents_the_triple_filters(self):
+        get = self.get_schema().json()["paths"]["/triples"]["get"]
+
+        names = {parameter["name"] for parameter in get["parameters"]}
+        self.assertEqual(names, {"subject", "predicate", "object", "object_type", "at"})
+        self.assertIn("400", get["responses"])
