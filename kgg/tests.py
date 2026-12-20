@@ -2,27 +2,25 @@ import tempfile
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
 
-from django.contrib.auth.models import User
+import pyoxigraph as ox
 from django.core.management import call_command
-from django.db import IntegrityError
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
-from django.urls import reverse
-from kgg_core import Changeset, InMemoryGraphStore, KnowledgeGraph, Triple
+from kgg_core import Changeset, KnowledgeGraph, Triple
 from kgg_core.testing import (
     ALICE,
     ALICE_AGE,
     ALICE_KNOWS_BOB,
-    ALICE_KNOWS_CAROL,
     ALICE_NAME,
     ALL,
-    BOB_KNOWS_CAROL,
     NAME,
     GraphStoreContract,
 )
-from rdflib import XSD, Literal, URIRef
+from rdflib import RDF, XSD, Literal, URIRef
 
-from kgg.models import ChangesetRecord, load_history, save_changeset
 from kgg.store import OxigraphGraphStore, get_store
 from kgg.views import get_graph
 
@@ -74,12 +72,13 @@ class OxigraphGraphStoreTests(GraphStoreContract, SimpleTestCase):
 
     def test_concurrent_apply_adds_each_triple_once(self):
         store = self.make_store()
-        changeset = Changeset.create(added=ALL, author="test")
         threads = 8
         barrier = threading.Barrier(threads)
         results = []
 
         def run():
+            # Every writer has its own changeset, the same id is accepted only once.
+            changeset = Changeset.create(added=ALL, author="test")
             barrier.wait()
             results.append(store.apply(changeset))
 
@@ -91,21 +90,17 @@ class OxigraphGraphStoreTests(GraphStoreContract, SimpleTestCase):
 
         self.assertEqual([r.added for r in results if r.added], [ALL])
 
-    def test_unsupported_terms_fail_before_writing(self):
+    def test_core_rejects_terms_pyoxigraph_cannot_store(self):
+        # The store relies on this: since kgg-core#36, Triple checks terms with
+        # pyoxigraph, so a bad term never reaches the store.
         bad = [
-            Triple(ALICE, NAME, Literal("x", lang="a")),
-            Triple(ALICE, NAME, Literal("x", lang="en-a")),
-            Triple(ALICE, URIRef("http://ex.org/%zz"), Literal("x")),
+            (ALICE, NAME, Literal("x", lang="a")),
+            (ALICE, NAME, Literal("x", lang="en-a")),
+            (ALICE, URIRef("http://ex.org/%zz"), Literal("x")),
         ]
-        for triple in bad:
-            with self.subTest(triple=triple):
-                store = self.make_store()
-                self.assertNotIn(triple, store)
-                with self.assertRaisesRegex(ValueError, "pyoxigraph cannot store"):
-                    store.add([*ALL, triple])
-                with self.assertRaisesRegex(ValueError, "pyoxigraph cannot store"):
-                    store.apply(Changeset.create(added={*ALL, triple}, author="t"))
-                self.assertEqual(len(store), 0)
+        for terms in bad:
+            with self.subTest(terms=terms), self.assertRaises(ValueError):
+                Triple(*terms)
 
     def test_typed_literals_come_back_canonical(self):
         store = self.make_store()
@@ -126,177 +121,264 @@ def changeset(added=(), removed=(), author="alice", source=None, timestamp=None)
     )
 
 
-class ChangesetStorageTests(TestCase):
-    def test_saved_changeset_loads_back_equal(self):
-        cs = changeset(
-            added=[ALICE_KNOWS_BOB, ALICE_NAME], removed=[ALICE_AGE], source="test.ttl"
+class StoredHistoryTests(SimpleTestCase):
+    """The store keeps its history as an LDES graph next to the current graph (#26)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(directory.cleanup)
+        self.path = directory.name
+        self.store = OxigraphGraphStore(self.path)
+
+    def restart(self):
+        self.store._store = None  # closes the database, like a server restart
+        self.store = OxigraphGraphStore(self.path)
+
+    def assert_loads_back(self, *changesets):
+        """Apply the changesets and check that the history has them after a restart."""
+        for cs in changesets:
+            self.assertEqual(self.store.apply(cs), cs)
+        self.restart()
+        self.assertEqual(self.store.load_history(), list(changesets))
+
+    def test_new_store_has_an_empty_history(self):
+        self.assertEqual(self.store.load_history(), [])
+
+    def test_changesets_load_back_equal(self):
+        self.assert_loads_back(
+            changeset(added=[ALICE_AGE]),
+            changeset(added=[ALICE_KNOWS_BOB, ALICE_NAME], removed=[ALICE_AGE], source="a.ttl"),
+            changeset(removed=[ALICE_KNOWS_BOB, ALICE_NAME], author="bob"),
         )
-        save_changeset(cs)
-
-        self.assertEqual(load_history(), [cs])
-
-    def test_empty_database_has_empty_history(self):
-        self.assertEqual(load_history(), [])
 
     def test_changeset_without_source_loads_back_equal(self):
-        cs = changeset(added=[ALICE_KNOWS_BOB])
-        save_changeset(cs)
+        self.assert_loads_back(changeset(added=[ALICE_KNOWS_BOB]))
+        self.assertIsNone(self.store.load_history()[0].source)
 
-        self.assertIsNone(load_history()[0].source)
-        self.assertEqual(load_history(), [cs])
-
-    def test_changeset_with_only_removed_triples_loads_back_equal(self):
-        cs = changeset(removed=[ALICE_KNOWS_BOB, BOB_KNOWS_CAROL])
-        save_changeset(cs)
-
-        self.assertEqual(load_history(), [cs])
-
-    def test_history_is_loaded_in_save_order_not_timestamp_order(self):
+    def test_history_is_loaded_in_apply_order_not_timestamp_order(self):
         late = datetime(2026, 11, 29, tzinfo=UTC)
-        first = changeset(added=[ALICE_KNOWS_BOB], timestamp=late)
-        second = changeset(added=[ALICE_NAME], timestamp=late - timedelta(days=1))
-        third = changeset(added=[ALICE_AGE], timestamp=late)
-        for cs in (first, second, third):
-            save_changeset(cs)
+        self.assert_loads_back(
+            changeset(added=[ALICE_KNOWS_BOB], timestamp=late),
+            changeset(added=[ALICE_NAME], timestamp=late - timedelta(days=1)),
+            changeset(added=[ALICE_AGE], timestamp=late),
+        )
+
+    def test_order_continues_over_several_restarts(self):
+        changesets = [changeset(added=[Triple(ALICE, NAME, Literal(str(i)))]) for i in range(12)]
+        for start in (0, 4, 8):
+            for cs in changesets[start : start + 4]:
+                self.store.apply(cs)
+            self.restart()
+
+        self.assertEqual(self.store.load_history(), changesets)
+
+    def test_only_what_really_changed_is_stored(self):
+        self.store.apply(changeset(added=[ALICE_NAME]))
+        effective = self.store.apply(
+            changeset(added=[ALICE_NAME, ALICE_AGE], removed=[ALICE_KNOWS_BOB])
+        )
+        self.restart()
+
+        self.assertEqual(effective.added, {ALICE_AGE})
+        self.assertEqual(self.store.load_history()[1], effective)
+
+    def test_texts_load_back_equal(self):
+        texts = ["line one\nline two", 'she said "hi" \\ bye', "Grüße, 日本語, 🚚", ""]
+        texts += ["tab\there\rcr", "\\u0041 stays", '" } ; CLEAR ALL ; INSERT DATA { #']
+        # Line separators other than \n must not split anything.
+        texts += [f"page{ch}two" for ch in "\x0b\x0c\x1c\x1d\x1e\x85\xa0\u2028\u2029"]
+        self.assert_loads_back(
+            changeset(added=[Triple(ALICE, NAME, Literal(text)) for text in texts])
+        )
+
+    def test_author_and_source_load_back_equal(self):
+        self.assert_loads_back(
+            changeset(added=[ALICE_NAME], author="a \"b\"\r\nc\\ 'd'", source='x\n"y".ttl'),
+            changeset(added=[ALICE_AGE], author="Jörg\u00a0🚚", source=""),
+        )
+
+    def test_iris_with_unusual_characters_load_back_equal(self):
+        # rdflib cannot read an IRI with U+00A0 back: the API failed after a restart.
+        iris = [URIRef(f"http://example.org/{name}") for name in ("a\u00a0b", "Grüße", "日本")]
+        self.assert_loads_back(
+            changeset(added=[Triple(iri, iri, iri) for iri in iris]),
+            changeset(removed=[Triple(iris[0], iris[0], iris[0])]),
+        )
+        self.assertEqual(len(self.store), 2)
+
+    def test_language_tags_and_typed_literals_load_back_equal(self):
+        literals = [
+            Literal("Alice"),
+            Literal("Alice", lang="en"),
+            Literal("Alice", lang="de-AT"),
+            Literal("Alice", datatype=URIRef("http://example.org/a\u00a0type")),
+        ]
+        for text, datatype in [
+            ("01", XSD.integer),
+            ("1.50", XSD.decimal),
+            ("10", XSD.double),
+            ("NaN", XSD.double),
+            ("true", XSD.boolean),
+            ("2026", XSD.gYear),
+            ("2026-12-18Z", XSD.date),
+            ("2026-12-18T10:00:00.5Z", XSD.dateTime),
+        ]:
+            literals.append(Literal(text, datatype=datatype, normalize=False))
+        triples = {Triple(ALICE, NAME, literal) for literal in literals}
+
+        self.assert_loads_back(changeset(added=triples))
+        self.assertEqual(set(self.store.triples()), triples)
+
+    def test_explicit_xsd_string_literal_loads_back_as_the_same_triple(self):
+        self.assert_loads_back(
+            changeset(added=[Triple(ALICE, NAME, Literal("Alice", datatype=XSD.string))])
+        )
+
+    def test_timestamp_in_another_timezone_loads_back_as_the_same_instant(self):
+        cest = timezone(timedelta(hours=2))
+        self.assert_loads_back(
+            changeset(added=[ALICE_NAME], timestamp=datetime(2026, 6, 1, 14, 0, tzinfo=cest))
+        )
 
         self.assertEqual(
-            [cs.id for cs in load_history()], [first.id, second.id, third.id]
+            self.store.load_history()[0].timestamp, datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
         )
 
-    def test_tricky_literals_load_back_equal(self):
-        literals = [
-            Literal("line one\nline two"),
-            Literal('she said "hi" \\ bye'),
-            Literal("Grüße, 日本語, 🚚"),
-            Literal("Alice", lang="en"),
-            Literal(""),
-        ]
-        cs = changeset(added=[Triple(ALICE, NAME, lit) for lit in literals])
-        save_changeset(cs)
-
-        self.assertEqual(load_history(), [cs])
-
-    def test_saving_the_same_changeset_twice_is_rejected(self):
+    def test_applying_the_same_changeset_twice_is_rejected(self):
         cs = changeset(added=[ALICE_KNOWS_BOB])
-        save_changeset(cs)
+        empty = changeset(added=[ALICE_KNOWS_BOB])
+        self.store.apply(cs)
+        self.store.apply(empty)
+        self.store.apply(changeset(removed=[ALICE_KNOWS_BOB]))
+        before = self.store.load_history()
 
-        with self.assertRaises(IntegrityError):
-            save_changeset(cs)
+        for again in (cs, empty):
+            with self.assertRaises(ValueError):
+                self.store.apply(again)
+        self.assertEqual(self.store.load_history(), before)
+        self.assertEqual(len(self.store), 0)
 
-    def test_knowledge_graph_continues_a_stored_history(self):
-        graph = KnowledgeGraph(InMemoryGraphStore())
-        save_changeset(graph.add([ALICE_KNOWS_BOB], author="alice", source="api"))
-        save_changeset(graph.update(ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, author="bob"))
+    def test_empty_changeset_is_stored_but_is_not_part_of_the_stream(self):
+        graph = KnowledgeGraph(self.store)
+        added = graph.add([ALICE_KNOWS_BOB], author="alice")
+        nothing = graph.add([ALICE_KNOWS_BOB], author="bob", source="api")
+        second = graph.add([ALICE_NAME], author="alice")
+        self.restart()
+        restarted = KnowledgeGraph(self.store, self.store.load_history())
 
-        restarted = KnowledgeGraph(
-            InMemoryGraphStore(graph.store.triples()), load_history()
-        )
-
-        self.assertEqual(restarted.history, graph.history)
+        self.assertTrue(nothing.is_empty)
+        self.assertCountEqual(self.store.load_history(), [added, nothing, second])
+        self.assertEqual(restarted.history, (added, second))
 
     def test_id_of_a_changeset_that_changed_nothing_survives_a_restart(self):
-        graph = KnowledgeGraph(InMemoryGraphStore([ALICE_KNOWS_BOB]))
+        graph = KnowledgeGraph(self.store)
+        graph.add([ALICE_KNOWS_BOB], author="alice")
         cs = changeset(added=[ALICE_KNOWS_BOB])
-        save_changeset(graph.apply(cs))
+        graph.apply(cs)
+        graph.delete([ALICE_KNOWS_BOB], author="alice")
+        self.restart()
+        restarted = KnowledgeGraph(self.store, self.store.load_history())
 
-        restarted = KnowledgeGraph(InMemoryGraphStore(), load_history())
-
-        self.assertEqual(restarted.history, ())
         with self.assertRaises(ValueError):
             restarted.apply(cs)
         self.assertEqual(len(restarted.store), 0)
 
+    def test_history_does_not_count_as_part_of_the_current_graph(self):
+        self.store.apply(changeset(added=[ALICE_NAME, ALICE_AGE]))
+        self.store.apply(changeset(removed=[ALICE_NAME]))
+
+        self.assertEqual(len(self.store), 1)
+        self.assertEqual(list(self.store.triples()), [ALICE_AGE])
+        self.assertEqual(list(self.store.triples(predicate=RDF.type)), [])
+        self.assertIn("(1 triples)", repr(self.store))
+
+    def test_history_only_grows(self):
+        def history_quads():
+            return {quad for quad in self.store._store if quad.graph_name != ox.DefaultGraph()}
+
+        before = history_quads()
+        for cs in (
+            changeset(added=[ALICE_NAME]),
+            changeset(added=[ALICE_AGE], removed=[ALICE_NAME]),
+            changeset(added=[ALICE_AGE]),
+            changeset(removed=[ALICE_AGE]),
+        ):
+            self.store.apply(cs)
+            after = history_quads()
+            self.assertLess(before, after)
+            before = after
+
+    def test_failed_write_changes_neither_graph(self):
+        graph = KnowledgeGraph(self.store)
+        graph.add([ALICE_NAME, ALICE_AGE], author="alice")
+        before = set(self.store._store)
+
+        with mock.patch.object(self.store, "_store", FailingStore(self.store._store)):
+            with self.assertRaises(OSError):
+                graph.update(ALICE_NAME, ALICE_KNOWS_BOB, author="bob")
+            with self.assertRaises(OSError):
+                graph.add([ALICE_NAME], author="bob")  # an empty changeset
+
+        self.assertEqual(set(self.store._store), before)
+        self.assertEqual(len(graph.history), 1)
+        # The next write continues as if nothing had happened.
+        graph.update(ALICE_NAME, ALICE_KNOWS_BOB, author="bob")
+        self.restart()
+        self.assertEqual(self.store.load_history(), list(graph.history))
+
+    def test_write_is_one_transaction(self):
+        # With a second transaction, a server that is killed in between would leave a
+        # current graph and a history that differ.
+        with mock.patch.object(self.store, "_store", FailingStore(self.store._store, after=1)):
+            self.store.apply(changeset(added=[ALICE_NAME]))
+            with self.assertRaises(OSError):
+                self.store.apply(changeset(added=[ALICE_AGE], removed=[ALICE_NAME]))
+
+        self.assertEqual(list(self.store.triples()), [ALICE_NAME])
+        self.assertEqual([cs.added for cs in self.store.load_history()], [{ALICE_NAME}])
+
+
+class FailingStore:
+    """A pyoxigraph store that allows *after* updates; the next ones fail.
+
+    They fail when all changes are made, just before the commit. ``update`` is the only
+    way to write, so no write can slip past it.
+    """
+
+    def __init__(self, store, after=0):
+        self.store = store
+        self.quads_for_pattern = store.quads_for_pattern
+        self.after = after
+
+    def __contains__(self, quad):
+        return quad in self.store
+
+    def update(self, sparql):
+        if self.after == 0:
+            sparql += " ; LOAD <file:///does-not-exist>"
+        else:
+            self.after -= 1
+        self.store.update(sparql)
+
+
+class GetStoreTests(SimpleTestCase):
+    def test_missing_parent_folders_are_created(self):
+        # data/ is not in git, and pyoxigraph only creates the last folder itself.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        get_store.cache_clear()
+        self.addCleanup(get_store.cache_clear)
+
+        with self.settings(KGG_STORE_PATH=Path(directory.name) / "data" / "store"):
+            self.assertEqual(len(get_store()), 0)
+
+
+class DatabaseTests(TestCase):
     def test_no_missing_migrations(self):
         call_command("makemigrations", "--check", "--dry-run", verbosity=0)
 
-    def test_unicode_iris_and_control_characters_load_back_equal(self):
-        cs = changeset(
-            added=[
-                Triple(
-                    URIRef("http://example.org/Grüße"), NAME, Literal("tab\there\rcr")
-                ),
-                Triple(ALICE, NAME, Literal("01", datatype=XSD.integer)),
-            ]
-        )
-        save_changeset(cs)
-
-        self.assertEqual(load_history(), [cs])
-
-    def test_explicit_xsd_string_literal_loads_back_as_the_same_triple(self):
-        cs = changeset(
-            added=[Triple(ALICE, NAME, Literal("Alice", datatype=XSD.string))]
-        )
-        save_changeset(cs)
-
-        self.assertEqual(load_history(), [cs])
-
-    def test_timestamp_in_another_timezone_loads_back_as_the_same_instant(self):
-        cest = timezone(timedelta(hours=2))
-        cs = changeset(
-            added=[ALICE_KNOWS_BOB], timestamp=datetime(2026, 6, 1, 14, 0, tzinfo=cest)
-        )
-        save_changeset(cs)
-
-        self.assertEqual(
-            load_history()[0].timestamp, datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
-        )
-
-    def test_line_separator_characters_in_literals_load_back_equal(self):
-        separators = [
-            "\x0b",
-            "\x0c",
-            "\x1c",
-            "\x1d",
-            "\x1e",
-            "\x85",
-            "\u2028",
-            "\u2029",
-        ]
-        cs = changeset(
-            added=[Triple(ALICE, NAME, Literal(f"page{ch}two")) for ch in separators]
-            + [ALICE_KNOWS_BOB]
-        )
-        save_changeset(cs)
-
-        self.assertEqual(load_history(), [cs])
-
-
-class ChangesetAdminTests(TestCase):
-    def setUp(self):
-        admin = User.objects.create_superuser("admin", "admin@example.org", "unused")
-        self.client.force_login(admin)
-
-    def test_changesets_are_listed_in_the_admin(self):
-        save_changeset(changeset(added=[ALICE_KNOWS_BOB], author="alice"))
-        response = self.client.get(reverse("admin:kgg_changesetrecord_changelist"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "alice")
-
-    def test_changeset_detail_page_shows_the_triples(self):
-        cs = changeset(added=[ALICE_KNOWS_BOB])
-        save_changeset(cs)
-        record = ChangesetRecord.objects.get()
-        response = self.client.get(
-            reverse("admin:kgg_changesetrecord_change", args=[record.pk])
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, str(ALICE_KNOWS_BOB.object))
-
-    def test_changesets_cannot_be_added_in_the_admin(self):
-        response = self.client.get(reverse("admin:kgg_changesetrecord_add"))
-        self.assertEqual(response.status_code, 403)
-
-    def test_changesets_cannot_be_deleted_in_the_admin(self):
-        record = save_changeset(changeset(added=[ALICE_KNOWS_BOB]))
-        response = self.client.post(
-            reverse("admin:kgg_changesetrecord_delete", args=[record.pk]),
-            {"post": "yes"},
-        )
-
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(ChangesetRecord.objects.count(), 1)
+    def test_old_history_table_is_gone(self):
+        self.assertNotIn("kgg_changesetrecord", connection.introspection.table_names())
 
 
 class StoreTestCase(TestCase):
@@ -336,7 +418,7 @@ class TriplesApiTests(StoreTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["added"], [self.triple()])
         self.assertEqual(self.client.get("/triples").json(), [self.triple()])
-        self.assertEqual(ChangesetRecord.objects.count(), 1)
+        self.assertEqual(len(get_store().load_history()), 1)
 
     def test_adding_an_existing_triple_saves_an_empty_changeset(self):
         self.post(self.triple())
@@ -345,7 +427,7 @@ class TriplesApiTests(StoreTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["added"], [])
-        self.assertEqual(ChangesetRecord.objects.count(), 2)
+        self.assertEqual(len(get_store().load_history()), 2)
 
     def test_update_replaces_the_triple(self):
         self.post(self.triple())
@@ -361,9 +443,7 @@ class TriplesApiTests(StoreTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            self.client.get("/triples").json(), [self.triple("Alice Smith")]
-        )
+        self.assertEqual(self.client.get("/triples").json(), [self.triple("Alice Smith")])
 
     def test_update_of_a_missing_triple_is_404(self):
         response = self.client.patch(
@@ -504,3 +584,29 @@ class TripleFilterTests(StoreTestCase):
         # The test client URL-encodes the parameters, as curl --data-urlencode does.
         self.assert_found({"subject": EX + "a#b"}, [triple])
         self.assert_found({"object": EX + "page?x=1&y=2", "object_type": "iri"}, [triple])
+
+
+class ApiDocsTests(SimpleTestCase):
+    """The OpenAPI schema and the Swagger UI describe the API (issue #6)."""
+
+    def get_schema(self):
+        return self.client.get("/schema", {"format": "json"})
+
+    def test_schema_is_an_openapi_document(self):
+        response = self.get_schema()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("openapi", response.json())
+        self.assertIn("paths", response.json())
+
+    def test_swagger_ui_page_loads(self):
+        response = self.client.get("/docs")
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_schema_lists_all_triples_methods(self):
+        triples = self.get_schema().json()["paths"]["/triples"]
+
+        for method in ["get", "post", "patch", "delete"]:
+            with self.subTest(method=method):
+                self.assertIn(method, triples)

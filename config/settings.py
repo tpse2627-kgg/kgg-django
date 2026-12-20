@@ -41,6 +41,8 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'drf_spectacular',
+    'drf_spectacular_sidecar',
     'kgg',
 ]
 
@@ -80,7 +82,8 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        # Set KGG_DB_PATH to put the database file elsewhere (Docker keeps it in a volume).
+        'NAME': os.environ.get('KGG_DB_PATH') or BASE_DIR / 'db.sqlite3',
     }
 }
 
@@ -135,3 +138,27 @@ MAILERS = {
 # Directory where the knowledge graph is kept on disk. Set KGG_STORE_PATH to
 # put it elsewhere.
 KGG_STORE_PATH = Path(os.environ.get('KGG_STORE_PATH') or BASE_DIR / 'data' / 'store')
+
+# API documentation (drf-spectacular)
+# The OpenAPI schema is served at /schema, the Swagger UI at /docs.
+REST_FRAMEWORK = {
+    'DEFAULT_SCHEMA_CLASS': 'kgg.schema.KggAutoSchema',
+    # The API only takes JSON: nested triples do not fit form data.
+    'DEFAULT_PARSER_CLASSES': ['rest_framework.parsers.JSONParser'],
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'KGG API',
+    'DESCRIPTION': 'REST API of the Knowledge Graph Generator: read and change triples '
+    'and read their history. '
+    'Every write is stored as a changeset.',
+    'VERSION': '0.1.0',
+    # /schema is only the documentation file, not part of the API: leave it out of the list
+    'SERVE_INCLUDE_SCHEMA': False,
+    # PATCH /triples needs all fields (author, old, new), so document them as required
+    'COMPONENT_SPLIT_PATCH': False,
+    # Serve the Swagger UI files from this app (drf-spectacular-sidecar), not from a CDN,
+    # so /docs also works offline and does not change with new Swagger releases.
+    'SWAGGER_UI_DIST': 'SIDECAR',
+    'SWAGGER_UI_FAVICON_HREF': 'SIDECAR',
+}

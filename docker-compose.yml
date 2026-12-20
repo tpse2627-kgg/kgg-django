@@ -1,0 +1,13 @@
+services:
+  django:
+    build: .
+    ports:
+      # Only reachable from this machine: the API has no login
+      - "127.0.0.1:8000:8000"
+    environment:
+      KGG_DB_PATH: /app/data/db.sqlite3
+    volumes:
+      - django-data:/app/data
+
+volumes:
+  django-data:
