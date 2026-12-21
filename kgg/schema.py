@@ -48,10 +48,11 @@ ALICE_KNOWS_BOB = {
 }
 
 
-def _changeset_example(added=(), removed=()):
+def _changeset_example(added=(), removed=(), source=None):
     return {
         "id": "3f2b8c1e-6d4a-4e2b-9a57-1c0d2e3f4a5b",
         "author": "alice",
+        "source": source,
         "timestamp": "2026-12-06T20:00:00Z",
         "added": list(added),
         "removed": list(removed),
@@ -102,12 +103,16 @@ add_triples_schema = extend_schema(
     examples=[
         OpenApiExample(
             "Add two triples",
-            value={"author": "alice", "triples": [ALICE_NAME, ALICE_KNOWS_BOB]},
+            value={
+                "author": "alice",
+                "source": "paper-42.pdf",
+                "triples": [ALICE_NAME, ALICE_KNOWS_BOB],
+            },
             request_only=True,
         ),
         OpenApiExample(
             "Changeset",
-            value=_changeset_example(added=[ALICE_NAME, ALICE_KNOWS_BOB]),
+            value=_changeset_example(added=[ALICE_NAME, ALICE_KNOWS_BOB], source="paper-42.pdf"),
             response_only=True,
             status_codes=["201"],
         ),
@@ -155,12 +160,16 @@ delete_triples_schema = extend_schema(
     examples=[
         OpenApiExample(
             "Delete one triple",
-            value={"author": "alice", "triples": [ALICE_KNOWS_BOB]},
+            value={
+                "author": "alice",
+                "source": "paper-42 retracted",
+                "triples": [ALICE_KNOWS_BOB],
+            },
             request_only=True,
         ),
         OpenApiExample(
             "Changeset",
-            value=_changeset_example(removed=[ALICE_KNOWS_BOB]),
+            value=_changeset_example(removed=[ALICE_KNOWS_BOB], source="paper-42 retracted"),
             response_only=True,
             status_codes=["200"],
         ),
@@ -185,7 +194,7 @@ history_schema = extend_schema(
     examples=[
         OpenApiExample(
             "One changeset",
-            value=[_changeset_example(added=[ALICE_NAME])],
+            value=[_changeset_example(added=[ALICE_NAME], source="paper-42.pdf")],
             response_only=True,
         ),
     ],
@@ -229,8 +238,8 @@ diff_schema = extend_schema(
 ldes_schema = extend_schema(
     summary="Read the history as an LDES stream",
     description="Returns one page of the history as a Linked Data Event Stream in N-Triples, "
-    "100 changesets per page. Without `page` it redirects to page 1. A full page links "
-    "to the next one and does not change any more.",
+    "100 changesets per page, without the source of a change. Without `page` it redirects "
+    "to page 1. A full page links to the next one and does not change any more.",
     parameters=[
         OpenApiParameter("page", OpenApiTypes.INT, description="Number of the page, from 1.")
     ],

@@ -83,6 +83,10 @@ Interactive API docs (Swagger UI): http://localhost:8000/docs, the OpenAPI schem
 Every write is stored as a changeset. The response is the changeset with the
 triples that really changed.
 
+A write can name its `source`, where the change comes from, e.g. a file or a paper.
+It is optional: leave it out or send `null` for no source. An empty text returns 400.
+The source is kept in the history, but not published in the LDES stream.
+
 A triple in JSON (`object_type` is `iri` or `literal`):
 
 ```json
@@ -103,6 +107,7 @@ Add triples (201, or 200 if all triples already exist):
 ```
 curl -X POST localhost:8000/triples -H "Content-Type: application/json" -d '{
   "author": "alice",
+  "source": "paper-42.pdf",
   "triples": [
     {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
      "object": "Alice", "object_type": "literal"},
@@ -129,6 +134,7 @@ Delete triples (200):
 ```
 curl -X DELETE localhost:8000/triples -H "Content-Type: application/json" -d '{
   "author": "alice",
+  "source": "paper-42 retracted",
   "triples": [
     {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/knows",
      "object": "http://example.org/bob", "object_type": "iri"}
@@ -176,7 +182,7 @@ curl "localhost:8000/triples?at=2026-12-06T20:00:00Z"
 ```
 
 The history as a [Linked Data Event Stream](https://w3id.org/ldes/specification), in
-N-Triples, 100 changesets per page. `/ldes` redirects to `/ldes?page=1`, a full page
+N-Triples, 100 changesets per page, without the source of a change. `/ldes` redirects to `/ldes?page=1`, a full page
 links to the next one. A page past the last one returns 404:
 
 ```
