@@ -183,6 +183,27 @@ links to the next one. A page past the last one returns 404:
 curl -L localhost:8000/ldes
 ```
 
+## Undo changes
+
+Both write a new changeset and answer with it, like the triples API. The old
+changesets stay in the history. An unknown changeset id returns 404.
+
+Undo one changeset (201). If a later change touched the same triples, nothing
+changes and 409 returns them under `triples`:
+
+```
+curl -X POST localhost:8000/revert -H "Content-Type: application/json" \
+  -d '{"author": "alice", "changeset": "3f2b8c1e-6d4a-4e2b-9a57-1c0d2e3f4a5b"}'
+```
+
+Bring the graph back to its state at `to`, a changeset id or a timestamp as for
+`/diff` (201, or 200 if it already was in that state):
+
+```
+curl -X POST localhost:8000/rollback -H "Content-Type: application/json" \
+  -d '{"author": "alice", "to": "2026-12-06T20:00:00Z"}'
+```
+
 ## Import RDF files
 
 Imports N-Triples (`.nt`) and Turtle (`.ttl`) files as one changeset, with the file names as its source. Stop the server first, because only one process can open the graph store:
