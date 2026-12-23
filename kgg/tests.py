@@ -1,11 +1,12 @@
-import tempfile
+import itertools
+import socket
 import threading
 import uuid
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta, timezone
-from pathlib import Path
 from unittest import mock
 
-import pyoxigraph as ox
+from django.conf import settings
 from django.core.management import call_command
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
@@ -21,8 +22,8 @@ from kgg_core.testing import (
 )
 from rdflib import RDF, XSD, Literal, URIRef
 
-from kgg.store import OxigraphGraphStore, get_store
-from kgg.views import get_graph
+from kgg.store import HISTORY, FusekiError, FusekiGraphStore, get_store
+from kgg.testing import empty_store, restart
 
 
 class HealthTests(TestCase):
@@ -32,22 +33,15 @@ class HealthTests(TestCase):
         self.assertEqual(response.json(), {"status": "ok"})
 
 
-class OxigraphGraphStoreTests(GraphStoreContract, SimpleTestCase):
+class FusekiGraphStoreTests(GraphStoreContract, SimpleTestCase):
     def make_store(self):
-        return OxigraphGraphStore(self.temp_dir())
-
-    def temp_dir(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        return directory.name
+        return empty_store()
 
     def test_triples_survive_reopening_the_store(self):
-        path = self.temp_dir()
-        store = OxigraphGraphStore(path)
+        store = self.make_store()
         store.add(ALL)
-        del store  # closes the database, like a server restart
 
-        self.assertEqual(set(OxigraphGraphStore(path).triples()), ALL)
+        self.assertEqual(set(FusekiGraphStore(store.url).triples()), ALL)
 
     def test_plain_and_xsd_string_literals_are_the_same(self):
         store = self.make_store()
@@ -90,13 +84,16 @@ class OxigraphGraphStoreTests(GraphStoreContract, SimpleTestCase):
 
         self.assertEqual([r.added for r in results if r.added], [ALL])
 
-    def test_core_rejects_terms_pyoxigraph_cannot_store(self):
-        # The store relies on this: since kgg-core#36, Triple checks terms with
-        # pyoxigraph, so a bad term never reaches the store.
+    def test_core_rejects_terms_fuseki_cannot_store(self):
+        # The store relies on this: Triple checks every term, so a bad one never
+        # reaches the store.
         bad = [
             (ALICE, NAME, Literal("x", lang="a")),
             (ALICE, NAME, Literal("x", lang="en-a")),
             (ALICE, URIRef("http://ex.org/%zz"), Literal("x")),
+            (ALICE, URIRef("http://ex.org/> ?o } ; DROP ALL #"), Literal("x")),
+            (URIRef("http://ex.org/a/../b"), NAME, Literal("x")),
+            (ALICE, NAME, Literal("9" * 30, datatype=XSD.integer)),
         ]
         for terms in bad:
             with self.subTest(terms=terms), self.assertRaises(ValueError):
@@ -125,14 +122,10 @@ class StoredHistoryTests(SimpleTestCase):
     """The store keeps its history as an LDES graph next to the current graph (#26)."""
 
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(directory.cleanup)
-        self.path = directory.name
-        self.store = OxigraphGraphStore(self.path)
+        self.store = empty_store()
 
     def restart(self):
-        self.store._store = None  # closes the database, like a server restart
-        self.store = OxigraphGraphStore(self.path)
+        self.store = FusekiGraphStore(self.store.url)
 
     def assert_loads_back(self, *changesets):
         """Apply the changesets and check that the history has them after a restart."""
@@ -290,13 +283,12 @@ class StoredHistoryTests(SimpleTestCase):
         self.assertEqual(len(self.store), 1)
         self.assertEqual(list(self.store.triples()), [ALICE_AGE])
         self.assertEqual(list(self.store.triples(predicate=RDF.type)), [])
-        self.assertIn("(1 triples)", repr(self.store))
 
     def test_history_only_grows(self):
-        def history_quads():
-            return {quad for quad in self.store._store if quad.graph_name != ox.DefaultGraph()}
+        def history_triples():
+            return set(self.store._construct("?s ?p ?o", f"GRAPH <{HISTORY}> {{ ?s ?p ?o }}"))
 
-        before = history_quads()
+        before = history_triples()
         for cs in (
             changeset(added=[ALICE_NAME]),
             changeset(added=[ALICE_AGE], removed=[ALICE_NAME]),
@@ -304,73 +296,276 @@ class StoredHistoryTests(SimpleTestCase):
             changeset(removed=[ALICE_AGE]),
         ):
             self.store.apply(cs)
-            after = history_quads()
+            after = history_triples()
             self.assertLess(before, after)
             before = after
 
     def test_failed_write_changes_neither_graph(self):
-        graph = KnowledgeGraph(self.store)
-        graph.add([ALICE_NAME, ALICE_AGE], author="alice")
-        before = set(self.store._store)
+        first = self.store.apply(changeset(added=[ALICE_NAME, ALICE_AGE]))
 
-        with mock.patch.object(self.store, "_store", FailingStore(self.store._store)):
-            with self.assertRaises(OSError):
-                graph.update(ALICE_NAME, ALICE_KNOWS_BOB, author="bob")
-            with self.assertRaises(OSError):
-                graph.add([ALICE_NAME], author="bob")  # an empty changeset
+        for failing in (
+            changeset(added=[ALICE_KNOWS_BOB], removed=[ALICE_NAME]),
+            changeset(added=[ALICE_NAME]),  # changes nothing
+        ):
+            graph = KnowledgeGraph(self.store, self.store.load_history())
+            with failing_updates(self.store), self.assertRaises(FusekiError):
+                graph.apply(failing)
 
-        self.assertEqual(set(self.store._store), before)
-        self.assertEqual(len(graph.history), 1)
+            self.assertEqual(set(self.store.triples()), {ALICE_NAME, ALICE_AGE})
+            self.assertEqual(self.store.load_history(), [first])
+            self.assertEqual(graph.history, (first,))
+            self.restart()
         # The next write continues as if nothing had happened.
+        graph = KnowledgeGraph(self.store, self.store.load_history())
         graph.update(ALICE_NAME, ALICE_KNOWS_BOB, author="bob")
         self.restart()
         self.assertEqual(self.store.load_history(), list(graph.history))
 
+    def test_store_writes_nothing_after_a_failed_write(self):
+        # The write of another thread can wait for the lock meanwhile. It must not go on,
+        # because the history in memory may miss a change.
+        with failing_updates(self.store), self.assertRaises(FusekiError):
+            self.store.apply(changeset(added=[ALICE_NAME]))
+
+        with self.assertRaisesRegex(FusekiError, "Nothing was saved"):
+            self.store.apply(changeset(added=[ALICE_AGE]))
+        self.assertTrue(self.store.stale)
+        self.assertEqual(self.store.load_history(), [])
+
+    def test_text_that_is_not_unicode_is_rejected_before_anything_is_sent(self):
+        with self.assertRaises(ValueError):
+            self.store.apply(changeset(added=[ALICE_NAME], source="\ud800.ttl"))
+
+        self.assertFalse(self.store.stale)
+        self.assert_loads_back(changeset(added=[ALICE_AGE]))
+
+    def test_new_store_waits_for_a_write_that_an_old_one_gave_up(self):
+        update = self.store._update
+        # Counts 27 million rows, so the write is still running when we no longer wait for it.
+        rows = " ".join(f"VALUES ?{name} {{ {'1 ' * 300} }}" for name in "abc")
+        slow = f"WHERE {{ {{ SELECT (COUNT(*) AS ?count) {{ {rows} }} }}"
+
+        def slow_update(text):
+            with mock.patch("kgg.store.TIMEOUT", 0.2):
+                update(text.replace("WHERE {", slow))
+
+        cs = changeset(added=[ALICE_NAME])
+        with (
+            mock.patch.object(self.store, "_update", slow_update),
+            self.assertRaisesRegex(FusekiError, "timed out.*not known if the change was saved"),
+        ):
+            self.store.apply(cs)
+
+        self.restart()
+        self.assertEqual(self.store.load_history(), [cs])
+
     def test_write_is_one_transaction(self):
         # With a second transaction, a server that is killed in between would leave a
         # current graph and a history that differ.
-        with mock.patch.object(self.store, "_store", FailingStore(self.store._store, after=1)):
+        with failing_updates(self.store, after=1):
             self.store.apply(changeset(added=[ALICE_NAME]))
-            with self.assertRaises(OSError):
+            with self.assertRaises(FusekiError):
                 self.store.apply(changeset(added=[ALICE_AGE], removed=[ALICE_NAME]))
 
         self.assertEqual(list(self.store.triples()), [ALICE_NAME])
         self.assertEqual([cs.added for cs in self.store.load_history()], [{ALICE_NAME}])
 
+    def test_int_and_integer_are_different_in_graph_and_history(self):
+        five = Triple(ALICE, NAME, Literal("5", datatype=XSD.int))
+        whole_five = Triple(ALICE, NAME, Literal("5", datatype=XSD.integer))
+        graph = KnowledgeGraph(self.store)
 
-class FailingStore:
-    """A pyoxigraph store that allows *after* updates; the next ones fail.
+        graph.add([five], author="alice")
+        self.restart()
+        self.assertEqual(list(self.store.triples()), [five])
 
-    They fail when all changes are made, just before the commit. ``update`` is the only
+        graph = KnowledgeGraph(self.store, self.store.load_history())
+        graph.update(five, whole_five, author="alice")
+        self.restart()
+
+        self.assertEqual(list(self.store.triples()), [whole_five])
+        first, second = self.store.load_history()
+        self.assertEqual(first.added, {five})
+        self.assertEqual((second.removed, second.added), ({five}, {whole_five}))
+
+    def test_graph_and_history_agree_on_how_values_are_written(self):
+        texts = [("1.50", XSD.decimal), ("1e3", XSD.double), ("1", XSD.boolean), ("+7", XSD.int)]
+        triples = [
+            Triple(ALICE, NAME, Literal(text, datatype=datatype, normalize=False))
+            for text, datatype in texts
+        ]
+        self.store.apply(changeset(added=triples))
+        self.restart()
+
+        # What Fuseki itself says, without the changes that Triple makes.
+        statement = f"?x <{RDF.object}> ?value"
+        in_graph = self.store._select("SELECT ?value { ?s ?p ?value }")
+        in_history = self.store._select(f"SELECT ?value {{ GRAPH <{HISTORY}> {{ {statement} }} }}")
+        values = {row["value"]["value"] for row in in_graph}
+        self.assertEqual(values, {"1.5", "1000.0e0", "true", "7"})
+        self.assertEqual({row["value"]["value"] for row in in_history}, values)
+
+    def test_another_process_does_not_damage_the_history(self):
+        other = FusekiGraphStore(self.store.url)
+        for name in ("first change", "second change"):
+            with self.subTest(name):
+                mine = self.store.apply(changeset(added=[Triple(ALICE, NAME, Literal(name))]))
+                with self.assertRaisesRegex(FusekiError, "Nothing was saved: another process"):
+                    other.apply(changeset(added=[ALICE_NAME]))
+
+                self.assertTrue(other.stale)
+                self.assertNotIn(ALICE_NAME, self.store)
+                self.assertEqual(self.store.load_history()[-1], mine)
+                other = FusekiGraphStore(self.store.url)
+                self.store, other = other, self.store
+
+    def test_history_deleted_by_another_process_is_noticed(self):
+        self.store.apply(changeset(added=[ALICE_NAME]))
+        self.store._update("DROP ALL")
+
+        with self.assertRaisesRegex(FusekiError, "Nothing was saved"):
+            self.store.apply(changeset(added=[ALICE_AGE]))
+        self.assertEqual(self.store.load_history(), [])
+
+
+def failing_updates(store, after=0):
+    """Allow *after* updates of *store*; the next ones fail.
+
+    They fail when all changes are made, just before the commit. ``_update`` is the only
     way to write, so no write can slip past it.
     """
-
-    def __init__(self, store, after=0):
-        self.store = store
-        self.quads_for_pattern = store.quads_for_pattern
-        self.after = after
-
-    def __contains__(self, quad):
-        return quad in self.store
-
-    def update(self, sparql):
-        if self.after == 0:
-            sparql += " ; LOAD <file:///does-not-exist>"
-        else:
-            self.after -= 1
-        self.store.update(sparql)
+    update = store._update
+    texts = itertools.chain([""] * after, itertools.repeat(" ; LOAD <file:///does-not-exist>"))
+    return mock.patch.object(store, "_update", lambda text: update(text + next(texts)))
 
 
-class GetStoreTests(SimpleTestCase):
-    def test_missing_parent_folders_are_created(self):
-        # data/ is not in git, and pyoxigraph only creates the last folder itself.
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        get_store.cache_clear()
-        self.addCleanup(get_store.cache_clear)
+class UnreachableFusekiTests(SimpleTestCase):
+    """The API answers 503 while Fuseki has a problem, and works again afterwards."""
 
-        with self.settings(KGG_STORE_PATH=Path(directory.name) / "data" / "store"):
-            self.assertEqual(len(get_store()), 0)
+    def setUp(self):
+        empty_store()
+        self.addCleanup(restart)
+
+    def add(self, name):
+        triple = {"subject": str(ALICE), "predicate": str(NAME), "object": name}
+        body = {"author": "alice", "triples": [{**triple, "object_type": "literal"}]}
+        return self.client.post("/triples", body, content_type="application/json")
+
+    def names(self):
+        """Return the names in the graph, and the ones in the history in memory."""
+        listed = [triple["object"] for triple in self.client.get("/triples").json()]
+        history = [change["added"][0]["object"] for change in self.client.get("/history").json()]
+        return sorted(listed), history
+
+    def assert_unavailable(self, response, message):
+        self.assertEqual(response.status_code, 503)
+        self.assertRegex(response.json()["detail"], message)
+
+    def test_wrong_addresses(self):
+        with socket.create_server(("127.0.0.1", 0)) as silent:  # accepts, but never answers
+            port = silent.getsockname()[1]
+            wrong = {
+                "http://127.0.0.1:1/kgg": "Cannot reach Fuseki at http://127.0.0.1:1/kgg: ",
+                f"http://127.0.0.1:{port}/kgg": "timed out",
+                f"{settings.KGG_FUSEKI_URL}-missing": "answered 40[45]",
+                "127.0.0.1:3030/kgg": "must look like",
+                f"{settings.KGG_FUSEKI_URL}?x=1": "must look like",
+                f"{settings.KGG_FUSEKI_URL}#x": "must look like",
+                "http://127.0.0.1:port/kgg": "port",
+            }
+            for url, message in wrong.items():
+                restart()
+                with (
+                    self.subTest(url=url),
+                    self.settings(KGG_FUSEKI_URL=url),
+                    mock.patch("kgg.store.TIMEOUT", 0.1),
+                ):
+                    for path in ("/triples", "/history", "/diff", "/ldes?page=1"):
+                        self.assert_unavailable(self.client.get(path), message)
+                    self.assert_unavailable(self.add("Alice"), message)
+                    self.assertEqual(self.client.get("/health").status_code, 200)
+
+    def test_answers_that_are_not_from_fuseki(self):
+        for answer in (b"<html>", b"{}", b"[]", b"1", b'{"results": []}'):
+            restart()
+            with (
+                self.subTest(answer=answer),
+                mock.patch.object(FusekiGraphStore, "_send", return_value=answer),
+            ):
+                self.assert_unavailable(self.client.get("/triples"), "did not answer like Fuseki")
+                self.assert_unavailable(self.add("Alice"), "did not answer like Fuseki")
+
+    def test_works_again_when_fuseki_is_back(self):
+        self.add("before")
+        with mock.patch("http.client.HTTPConnection.connect", side_effect=ConnectionRefusedError):
+            self.assert_unavailable(self.client.get("/triples"), "Cannot reach Fuseki")
+            self.assert_unavailable(self.add("during"), "Cannot reach Fuseki")
+        self.assertEqual(self.add("after").status_code, 201)
+        self.assertEqual(self.names(), (["after", "before"], ["before", "after"]))
+
+    def test_failed_write_is_in_neither_graph_nor_history(self):
+        self.add("before")
+        with failing_updates(get_store()):
+            self.assert_unavailable(self.add("during"), "not known if the change was saved")
+        self.assertEqual(self.names(), (["before"], ["before"]))
+        self.assertEqual(self.add("after").status_code, 201)
+        self.assertEqual(self.names(), (["after", "before"], ["before", "after"]))
+
+    def test_message_says_if_the_change_may_be_saved(self):
+        refused = mock.patch(
+            "http.client.HTTPConnection.connect", side_effect=ConnectionRefusedError("refused")
+        )
+        send = FusekiGraphStore._send
+        updates = []
+
+        def before_the_update(store, operation, *args):
+            with refused if operation == "update" else nullcontext():
+                return send(store, operation, *args)
+
+        def after_the_update(store, operation, *args):
+            with refused if updates else nullcontext():
+                answer = send(store, operation, *args)
+            updates.extend([operation] if operation == "update" else [])
+            return answer
+
+        self.add("before")
+        with mock.patch.object(FusekiGraphStore, "_send", before_the_update):
+            self.assert_unavailable(self.add("first"), r"refused\.$")
+        self.client.get("/triples")  # opens a new store, which sends an update too
+        with mock.patch.object(FusekiGraphStore, "_send", after_the_update):
+            self.assert_unavailable(self.add("second"), "not known if the change was saved")
+        self.assertEqual(self.names(), (["before", "second"], ["before", "second"]))
+
+    def test_write_with_a_lost_answer_is_in_graph_and_history(self):
+        self.add("before")
+        update = get_store()._update
+
+        def lose_answer(text):
+            update(text)
+            raise FusekiError("timed out")
+
+        with mock.patch.object(get_store(), "_update", lose_answer):
+            self.assert_unavailable(self.add("during"), "not known if the change was saved")
+        self.assertEqual(self.names(), (["before", "during"], ["before", "during"]))
+        self.assertEqual(self.add("after").status_code, 201)
+        self.assertEqual(self.names()[1], ["before", "during", "after"])
+
+    def test_change_by_another_process_is_in_graph_and_history(self):
+        self.add("before")
+        FusekiGraphStore(settings.KGG_FUSEKI_URL).apply(
+            changeset(added=[Triple(ALICE, NAME, Literal("other process"))])
+        )
+        self.assert_unavailable(self.add("during"), "Nothing was saved")
+        self.assertEqual(self.add("after").status_code, 201)
+        self.assertEqual(self.names()[1], ["before", "other process", "after"])
+
+    def test_author_that_is_not_unicode_is_400(self):
+        body = '{"author": "\\ud800", "triples": [{"subject": "urn:a", "predicate": "urn:b", '
+        body += '"object": "c", "object_type": "literal"}]}'
+        response = self.client.post("/triples", body, content_type="application/json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(get_store().stale)
 
 
 class DatabaseTests(TestCase):
@@ -383,15 +578,8 @@ class DatabaseTests(TestCase):
 
 class TriplesApiTests(TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        settings_override = self.settings(KGG_STORE_PATH=directory.name)
-        settings_override.enable()
-        self.addCleanup(settings_override.disable)
-        get_store.cache_clear()
-        get_graph.cache_clear()
-        self.addCleanup(get_store.cache_clear)
-        self.addCleanup(get_graph.cache_clear)
+        empty_store()
+        self.addCleanup(restart)
 
     def triple(self, obj="Alice", object_type="literal"):
         return {
@@ -468,7 +656,7 @@ class TriplesApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
 
-    def test_iri_pyoxigraph_rejects_is_400(self):
+    def test_iri_fuseki_cannot_store_is_400(self):
         response = self.post({**self.triple(), "subject": "http://example.org/%zz"})
 
         self.assertEqual(response.status_code, 400)

@@ -5,7 +5,6 @@ from datetime import datetime
 from functools import cache
 
 import kgg_core
-from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.views.decorators.http import require_GET
@@ -40,30 +39,38 @@ _load_lock = threading.Lock()
 def _load_graph() -> KnowledgeGraph:
     store = get_store()
     graph = KnowledgeGraph(store, store.load_history())
-    if not graph.history and any(store.triples()):
+    if not graph.history and len(store):
         # Not a ValueError: the views answer 400 for those.
         raise RuntimeError(
-            "The graph store has triples but no history. It was probably written by an older "
-            "version, which kept the history in SQLite. Old data is not converted: stop the "
-            f"server, delete the folder {settings.KGG_STORE_PATH} and run 'python manage.py "
-            "migrate'. With Docker, run 'docker compose down -v'. To keep the old history, copy "
-            "db.sqlite3 first."
+            "The graph store has triples but no history, so another program has written them. "
+            "Import them with 'python manage.py import_rdf' instead. To start again with an "
+            "empty graph, see 'Start with empty data' in the README."
         )
     return graph
 
 
 def get_graph() -> KnowledgeGraph:
-    """Return the knowledge graph on the pyoxigraph store, created once per process."""
-    # cache alone does not lock: parallel first requests would all open the store.
+    """Return the knowledge graph on the Fuseki store, created once per process.
+
+    Raises:
+        FusekiError: if Fuseki cannot be reached; the views answer 503.
+    """
+    # cache alone does not lock: parallel first requests would all load the history.
     with _load_lock:
-        return _load_graph()
+        graph = _load_graph()
+        if graph.store.stale:
+            # The history in memory may miss a change, so load it again.
+            _load_graph.cache_clear()
+            get_store.cache_clear()
+            graph = _load_graph()
+        return graph
 
 
 get_graph.cache_clear = _load_graph.cache_clear
 
 
 def _bad_request(error):
-    """Answer 400 for terms kgg-core accepts but the pyoxigraph store rejects."""
+    """Answer 400 for terms that kgg-core rejects, and for other invalid input."""
     return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
 

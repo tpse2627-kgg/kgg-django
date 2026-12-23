@@ -22,6 +22,8 @@ jobs:
         run: pip install -r requirements.txt "ruff>=0.17,<0.18"
       - name: Lint (ruff)
         run: ruff check .
+      - name: Start Fuseki
+        run: docker compose up -d --build --wait fuseki
       - name: Test (Django)
         run: python manage.py test
 

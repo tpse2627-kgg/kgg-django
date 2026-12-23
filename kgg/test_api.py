@@ -5,10 +5,6 @@ error cases, the changeset of every write and a server restart, with the
 history as an LDES graph in the store (#26).
 """
 
-import tempfile
-
-import pyoxigraph as ox
-from django.conf import settings
 from django.test import override_settings
 from kgg_core import graph_from_ldes
 from kgg_core.ldes import TREE
@@ -16,7 +12,8 @@ from rdflib import URIRef
 from rdflib.compare import isomorphic
 from rest_framework.test import APITestCase
 
-from kgg.store import get_store
+from kgg.store import HISTORY, get_store
+from kgg.testing import empty_store, restart
 from kgg.views import get_graph
 
 ALICE_NAME = {
@@ -38,19 +35,10 @@ class TriplesApiTestCase(APITestCase):
     url = "/triples"
 
     def setUp(self):
-        # Every test gets its own empty store on disk.
-        directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(directory.cleanup)
-        override = self.settings(KGG_STORE_PATH=directory.name)
-        override.enable()
-        self.addCleanup(override.disable)
-        self.restart()
+        empty_store()
         self.addCleanup(self.restart)
 
-    def restart(self):
-        """Forget the cached store and graph, as after a server restart."""
-        get_graph.cache_clear()
-        get_store.cache_clear()
+    restart = staticmethod(restart)
 
     def add(self, *triples):
         return self.client.post(
@@ -297,15 +285,11 @@ class HistoryTests(TriplesApiTestCase):
 
     @override_settings(DEBUG=False)
     def test_triples_without_a_history_are_an_error(self):
-        # Data from before #26: the history was in SQLite, so the store has only triples.
+        # Data that somebody loaded into Fuseki without this app.
         self.add(ALICE_NAME)
-        get_store()._store.remove_graph(ox.NamedNode("urn:kgg:history"))
+        get_store()._update(f"DROP GRAPH <{HISTORY}>")
 
-        # The path is configurable, so the message names the folder that is really used.
-        self.assert_every_request_fails(
-            f"delete the folder {settings.KGG_STORE_PATH} and",
-            "copy db.sqlite3 first",
-        )
+        self.assert_every_request_fails("import_rdf", "'Start with empty data' in the README")
         self.assertEqual(len(get_store()), 1)
         self.assertEqual(self.changesets(), 0)
 
@@ -313,8 +297,9 @@ class HistoryTests(TriplesApiTestCase):
     def test_damaged_history_is_an_error(self):
         self.add(ALICE_NAME)
         self.add(ALICE_KNOWS_BOB)
-        history = ox.NamedNode("urn:kgg:history")
-        first = ox.NamedNode(f"urn:uuid:{get_graph().history[0].id}")
-        get_store()._store.remove(ox.Quad(history, ox.NamedNode(TREE.member), first, history))
+        first = f"<urn:uuid:{get_graph().history[0].id}>"
+        get_store()._update(
+            f"DELETE DATA {{ GRAPH <{HISTORY}> {{ <{HISTORY}> <{TREE.member}> {first} }} }}"
+        )
 
         self.assert_every_request_fails("position 1 is missing")

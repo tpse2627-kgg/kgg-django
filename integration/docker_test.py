@@ -1,6 +1,6 @@
 """Integration test: the app in Docker keeps its triples and their history on disk (#16).
 
-Needs Docker and a free port 8000. Not named ``test*.py``, so that
+Needs Docker and the free ports 8000 and 3030. Not named ``test*.py``, so that
 ``manage.py test`` does not pick it up. Run it with::
 
     python integration/docker_test.py
@@ -34,7 +34,7 @@ KNOWS_CAROL = {**KNOWS_BOB, "object": "http://example.org/carol"}
 
 
 def compose(*args):
-    # Own project name: `down -v` must not delete the volume of a developer's setup.
+    # Own project name: `down -v` must not delete the volumes of a developer's setup.
     subprocess.run(["docker", "compose", "-p", "kgg-integration", *args], cwd=ROOT, check=True)
 
 
@@ -62,6 +62,15 @@ def start():
             time.sleep(1)
 
 
+def changes():
+    """Return the history; the triples in a changeset have no fixed order, so sort them."""
+    history = request("GET", "/history")
+    for changeset in history:
+        for part in ("added", "removed"):
+            changeset[part].sort(key=json.dumps)
+    return history
+
+
 class DockerTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(compose, "down", "-v", "--rmi", "local")
@@ -69,19 +78,26 @@ class DockerTests(unittest.TestCase):
         compose("down", "-v")  # leftovers of an aborted run
         start()
 
-    def test_writes_are_still_there_in_a_new_container(self):
+    def test_writes_are_still_there_in_new_containers(self):
         request("POST", "/triples", {"triples": [NAME, KNOWS_BOB, KNOWS_CAROL]})
         request("PATCH", "/triples", {"old": NAME, "new": NEW_NAME})
         request("DELETE", "/triples", {"triples": [KNOWS_BOB]})
 
+        history = changes()
+        self.assertEqual(len(history), 3)
+
         compose("down")
-        # The API does not list the history yet, so count it in a container: one per write.
-        # The server must not run, because only one process can open the store.
-        check = "from kgg.views import get_graph; n = len(get_graph().history); assert n == 3, n"
-        compose("run", "--rm", "-T", "django", "python", "manage.py", "shell", "-c", check)
         start()
 
+        self.assertEqual(changes(), history)
         self.assertCountEqual(request("GET", "/triples"), [NEW_NAME, KNOWS_CAROL])
+
+    def test_other_web_pages_cannot_read_the_graph(self):
+        # Fuseki allows every web page by default. The browser needs this header to allow it.
+        url = "http://127.0.0.1:3030/kgg?query=ASK%7B%7D"
+        page = urllib.request.Request(url, headers={"Origin": "https://example.org"})
+        with urllib.request.urlopen(page, timeout=10) as response:
+            self.assertIsNone(response.headers["Access-Control-Allow-Origin"])
 
 
 if __name__ == "__main__":

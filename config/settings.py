@@ -134,10 +134,12 @@ MAILERS = {
     },
 }
 
-# Graph store (pyoxigraph)
-# Directory where the knowledge graph is kept on disk. Set KGG_STORE_PATH to
-# put it elsewhere.
-KGG_STORE_PATH = Path(os.environ.get('KGG_STORE_PATH') or BASE_DIR / 'data' / 'store')
+# Graph store (Apache Jena Fuseki)
+# Address of the dataset. Set KGG_FUSEKI_URL if Fuseki runs elsewhere.
+KGG_FUSEKI_URL = os.environ.get('KGG_FUSEKI_URL') or 'http://127.0.0.1:3030/kgg'
+
+# The tests use the dataset 'kgg-test' of the same Fuseki, never the real one.
+TEST_RUNNER = 'kgg.testing.TestRunner'
 
 # API documentation (drf-spectacular)
 # The OpenAPI schema is served at /schema, the Swagger UI at /docs.

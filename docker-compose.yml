@@ -1,13 +1,30 @@
 services:
+  fuseki:
+    build: fuseki
+    ports:
+      # Only reachable from this machine: Fuseki has no login
+      - "127.0.0.1:3030:3030"
+    volumes:
+      - fuseki-data:/fuseki/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3030/$$/ping"]
+      interval: 2s
+      retries: 30
+
   django:
     build: .
+    depends_on:
+      fuseki:
+        condition: service_healthy
     ports:
       # Only reachable from this machine: the API has no login
       - "127.0.0.1:8000:8000"
     environment:
       KGG_DB_PATH: /app/data/db.sqlite3
+      KGG_FUSEKI_URL: http://fuseki:3030/kgg
     volumes:
       - django-data:/app/data
 
 volumes:
   django-data:
+  fuseki-data:

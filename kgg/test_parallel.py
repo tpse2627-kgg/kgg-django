@@ -1,17 +1,17 @@
 """Parallel requests to the /triples endpoints (#23).
 
 ``SimpleTestCase`` forbids database queries: the graph and its history are both in
-the pyoxigraph store (#26).
+the store (#26).
 """
 
-import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from rest_framework.test import APIClient, APISimpleTestCase
 
-from kgg.store import OxigraphGraphStore, get_store
+from kgg.store import FusekiGraphStore, get_store
+from kgg.testing import empty_store, restart
 from kgg.views import get_graph
 
 # How long a paused request waits for the other one. With the lock the other request
@@ -36,23 +36,12 @@ def send(method, **body):
 
 class ParallelRequestsTests(APISimpleTestCase):
     def setUp(self):
-        # Every test gets its own empty store on disk.
-        directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(directory.cleanup)
-        override = self.settings(KGG_STORE_PATH=directory.name)
-        override.enable()
-        self.addCleanup(override.disable)
-        self.restart()
-        self.addCleanup(self.restart)
-
-    def restart(self):
-        """Forget the cached store and graph, as after a server restart."""
-        get_graph.cache_clear()
-        get_store.cache_clear()
+        empty_store()
+        self.addCleanup(restart)
 
     def test_first_requests_after_the_start_all_succeed(self):
         send("post", triples=[triple("before the restart")])
-        self.restart()
+        restart()
         names = [f"name {i}" for i in range(8)]
         together = threading.Barrier(len(names))
 
@@ -73,7 +62,7 @@ class ParallelRequestsTests(APISimpleTestCase):
     def test_first_reads_after_the_start_all_succeed(self):
         # Reads do not take a write lock, so only the lock in get_graph() helps here.
         send("post", triples=[triple("before the restart")])
-        self.restart()
+        restart()
         threads = 8
         together = threading.Barrier(threads)
 
@@ -91,7 +80,7 @@ class ParallelRequestsTests(APISimpleTestCase):
     def test_only_one_of_two_updates_of_the_same_triple_succeeds(self):
         send("post", triples=[triple("old")])
         both_checked = threading.Barrier(2)
-        contains = OxigraphGraphStore.__contains__
+        contains = FusekiGraphStore.__contains__
 
         def pausing_contains(store, item):
             found = contains(store, item)
@@ -105,7 +94,7 @@ class ParallelRequestsTests(APISimpleTestCase):
             return send("patch", old=triple("old"), new=triple(name))
 
         with (
-            mock.patch.object(OxigraphGraphStore, "__contains__", pausing_contains),
+            mock.patch.object(FusekiGraphStore, "__contains__", pausing_contains),
             ThreadPoolExecutor(2) as pool,
         ):
             responses = list(pool.map(update, ["new 1", "new 2"]))
@@ -141,7 +130,7 @@ class ParallelRequestsTests(APISimpleTestCase):
         before = len(get_graph().history)
         first_stored = threading.Event()
         other_done = threading.Event()
-        apply = OxigraphGraphStore.apply
+        apply = FusekiGraphStore.apply
 
         def pausing_apply(store, changeset):
             effective = apply(store, changeset)
@@ -151,7 +140,7 @@ class ParallelRequestsTests(APISimpleTestCase):
             return effective
 
         with (
-            mock.patch.object(OxigraphGraphStore, "apply", pausing_apply),
+            mock.patch.object(FusekiGraphStore, "apply", pausing_apply),
             ThreadPoolExecutor(1) as pool,
         ):
             first = pool.submit(send, method, **body)
@@ -167,5 +156,5 @@ class ParallelRequestsTests(APISimpleTestCase):
         applied = list(get_graph().history)
         self.assertEqual(len(applied), count)
         self.assertEqual(get_store().load_history(), applied)
-        self.restart()
+        restart()
         self.assertEqual(list(get_graph().history), applied)
