@@ -63,6 +63,30 @@ class ChangesetSerializer(serializers.Serializer):
     removed = TripleSerializer(many=True)
 
 
+class RevertSerializer(serializers.Serializer):
+    """Request body of POST /revert."""
+
+    author = serializers.CharField()
+    changeset = serializers.UUIDField(help_text="Id of the changeset to undo.")
+
+
+class RollbackSerializer(serializers.Serializer):
+    """Request body of POST /rollback."""
+
+    author = serializers.CharField()
+    to = serializers.CharField(
+        help_text="A changeset id (the state right after it) or a timestamp with timezone, "
+        "e.g. 2026-12-06T20:00:00Z."
+    )
+
+
+class RevertConflictSerializer(serializers.Serializer):
+    """Response body of a revert that later changes block."""
+
+    detail = serializers.CharField()
+    triples = TripleSerializer(many=True)
+
+
 class GraphDiffSerializer(serializers.Serializer):
     """Response body of /diff: the net change between two points in the history."""
 

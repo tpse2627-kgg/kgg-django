@@ -6,6 +6,9 @@ from .serializers import (
     ChangesetSerializer,
     ErrorSerializer,
     GraphDiffSerializer,
+    RevertConflictSerializer,
+    RevertSerializer,
+    RollbackSerializer,
     TripleSerializer,
     TriplesWriteSerializer,
     TripleUpdateSerializer,
@@ -222,6 +225,69 @@ diff_schema = extend_schema(
             "Name changed",
             value={"added": [ALICE_NAME_NEW], "removed": [ALICE_NAME]},
             response_only=True,
+        ),
+    ],
+)
+
+revert_schema = extend_schema(
+    summary="Undo one changeset",
+    description="Writes a new changeset that removes what the changeset added and adds back "
+    "what it removed. The old changeset stays in the history. If a later change touched "
+    "the same triples, nothing changes and 409 names them.",
+    request=RevertSerializer,
+    responses={
+        201: ChangesetSerializer,
+        400: BAD_REQUEST,
+        404: OpenApiResponse(
+            ErrorSerializer, description="The changeset id is not in the history."
+        ),
+        409: OpenApiResponse(
+            RevertConflictSerializer,
+            description="Later changes touched these triples, nothing was changed.",
+        ),
+    },
+    examples=[
+        OpenApiExample(
+            "Undo a changeset",
+            value={"author": "alice", "changeset": "3f2b8c1e-6d4a-4e2b-9a57-1c0d2e3f4a5b"},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Changeset",
+            value=_changeset_example(added=[ALICE_NAME], removed=[ALICE_NAME_NEW]),
+            response_only=True,
+            status_codes=["201"],
+        ),
+    ],
+)
+
+rollback_schema = extend_schema(
+    summary="Roll the graph back",
+    description="Writes one new changeset that brings the graph back to its state at `to`. "
+    "The later changesets stay in the history. 201 if something changed, 200 if the graph "
+    "already was in that state.",
+    request=RollbackSerializer,
+    responses={
+        201: ChangesetSerializer,
+        200: OpenApiResponse(
+            ChangesetSerializer, description="The graph already was in that state."
+        ),
+        400: BAD_REQUEST,
+        404: OpenApiResponse(
+            ErrorSerializer, description="The changeset id is not in the history."
+        ),
+    },
+    examples=[
+        OpenApiExample(
+            "Back to a time",
+            value={"author": "alice", "to": "2026-12-06T20:00:00Z"},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Changeset",
+            value=_changeset_example(added=[ALICE_NAME], removed=[ALICE_NAME_NEW]),
+            response_only=True,
+            status_codes=["201"],
         ),
     ],
 )

@@ -9,7 +9,13 @@ from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.views.decorators.http import require_GET
-from kgg_core import ChangesetNotFoundError, KnowledgeGraph, PageNotFoundError, TripleNotFoundError
+from kgg_core import (
+    ChangesetNotFoundError,
+    KnowledgeGraph,
+    PageNotFoundError,
+    RevertConflictError,
+    TripleNotFoundError,
+)
 from rdflib import URIRef
 from rest_framework import status
 from rest_framework.response import Response
@@ -23,10 +29,14 @@ from .schema import (
     ldes_schema,
     list_triples_schema,
     replace_triple_schema,
+    revert_schema,
+    rollback_schema,
 )
 from .serializers import (
     ChangesetSerializer,
     GraphDiffSerializer,
+    RevertSerializer,
+    RollbackSerializer,
     TripleSerializer,
     TriplesWriteSerializer,
     TripleUpdateSerializer,
@@ -194,6 +204,48 @@ class DiffView(APIView):
         except ValueError as error:
             return _bad_request(error)
         return Response(GraphDiffSerializer(graph_diff).data)
+
+
+class RevertView(APIView):
+    @revert_schema
+    def post(self, request):
+        """Undo one changeset with a new changeset that does the opposite."""
+        body = RevertSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            changeset = get_graph().revert(
+                body.validated_data["changeset"], author=body.validated_data["author"]
+            )
+        except ChangesetNotFoundError as error:
+            return _not_found(error)
+        except RevertConflictError as error:
+            triples = sorted(error.triples, key=lambda triple: triple.n3())
+            return Response(
+                {"detail": str(error), "triples": TripleSerializer(triples, many=True).data},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except ValueError as error:
+            return _bad_request(error)
+        return _written(changeset, status.HTTP_201_CREATED)
+
+
+class RollbackView(APIView):
+    @rollback_schema
+    def post(self, request):
+        """Bring the graph back to an earlier state with one new changeset."""
+        body = RollbackSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            changeset = get_graph().rollback(
+                _point(body.validated_data["to"]), author=body.validated_data["author"]
+            )
+        except ChangesetNotFoundError as error:
+            return _not_found(error)
+        except ValueError as error:
+            return _bad_request(error)
+        return _written(
+            changeset, status.HTTP_200_OK if changeset.is_empty else status.HTTP_201_CREATED
+        )
 
 
 class LdesView(APIView):
