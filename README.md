@@ -65,7 +65,7 @@ The history used to be in `db.sqlite3`. Old data is not converted, so you start 
 3. Install kgg-core again. pip does not notice the change, because the version number is the same:
 
    ```
-   pip install --force-reinstall --no-deps "kgg-core @ git+https://github.com/tpse2627-kgg/kgg-core.git@develop#subdirectory=core"
+   pip install --force-reinstall "kgg-core @ git+https://github.com/tpse2627-kgg/kgg-core.git@develop#subdirectory=core"
    ```
 
 4. Delete the folder of the graph store (`data/store/`, or the one in `KGG_STORE_PATH`). Until then `/triples` returns 500 and the log says which folder to delete. `db.sqlite3` can stay, it only holds the admin users.
