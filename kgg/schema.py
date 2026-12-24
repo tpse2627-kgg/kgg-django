@@ -131,12 +131,19 @@ replace_triple_schema = extend_schema(
     examples=[
         OpenApiExample(
             "Change a name",
-            value={"author": "alice", "old": ALICE_NAME, "new": ALICE_NAME_NEW},
+            value={
+                "author": "alice",
+                "source": "paper-43.pdf",
+                "old": ALICE_NAME,
+                "new": ALICE_NAME_NEW,
+            },
             request_only=True,
         ),
         OpenApiExample(
             "Changeset",
-            value=_changeset_example(added=[ALICE_NAME_NEW], removed=[ALICE_NAME]),
+            value=_changeset_example(
+                added=[ALICE_NAME_NEW], removed=[ALICE_NAME], source="paper-43.pdf"
+            ),
             response_only=True,
             status_codes=["200"],
         ),

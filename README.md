@@ -85,7 +85,8 @@ triples that really changed.
 
 A write can name its `source`, where the change comes from, e.g. a file or a paper.
 It is optional: leave it out or send `null` for no source. An empty text returns 400.
-The source is kept in the history, but not published in the LDES stream.
+The source is kept in the history, but not published in the LDES stream. A write that
+changes nothing is not listed in the history, so its source is not either.
 
 A triple in JSON (`object_type` is `iri` or `literal`):
 
@@ -122,6 +123,7 @@ Update one triple (200, 404 if the old triple does not exist):
 ```
 curl -X PATCH localhost:8000/triples -H "Content-Type: application/json" -d '{
   "author": "alice",
+  "source": "paper-43.pdf",
   "old": {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
           "object": "Alice", "object_type": "literal"},
   "new": {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
