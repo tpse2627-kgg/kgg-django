@@ -38,6 +38,39 @@ class TripleSerializer(serializers.Serializer):
         }
 
 
+class TripleFilterSerializer(serializers.Serializer):
+    """Query parameters of GET /triples. All are optional and can be combined."""
+
+    subject = serializers.CharField(required=False, help_text="IRI of the subject.")
+    predicate = serializers.CharField(required=False, help_text="IRI of the predicate.")
+    object = serializers.CharField(
+        required=False,
+        trim_whitespace=False,
+        allow_blank=True,
+        help_text="IRI or text of the object. Needs object_type.",
+    )
+    object_type = serializers.ChoiceField(
+        choices=["iri", "literal"], required=False, help_text="Kind of object. Needs object."
+    )
+
+    def validate(self, data):
+        if "object" in data and "object_type" not in data:
+            raise serializers.ValidationError("object_type is required when object is given")
+        if "object_type" in data and "object" not in data:
+            raise serializers.ValidationError("object is required when object_type is given")
+        pattern = {}
+        if "subject" in data:
+            pattern["subject"] = URIRef(data["subject"])
+        if "predicate" in data:
+            pattern["predicate"] = URIRef(data["predicate"])
+        if "object" in data:
+            if data["object_type"] == "iri":
+                pattern["object"] = URIRef(data["object"])
+            else:
+                pattern["object"] = Literal(data["object"])
+        return pattern
+
+
 class TriplesWriteSerializer(serializers.Serializer):
     """Request body for adding or deleting triples: who does it, from where, which triples."""
 

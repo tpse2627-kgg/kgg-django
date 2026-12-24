@@ -381,7 +381,9 @@ class DatabaseTests(TestCase):
         self.assertNotIn("kgg_changesetrecord", connection.introspection.table_names())
 
 
-class TriplesApiTests(TestCase):
+class StoreTestCase(TestCase):
+    """Gives every test its own empty pyoxigraph store."""
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -393,6 +395,8 @@ class TriplesApiTests(TestCase):
         self.addCleanup(get_store.cache_clear)
         self.addCleanup(get_graph.cache_clear)
 
+
+class TriplesApiTests(StoreTestCase):
     def triple(self, obj="Alice", object_type="literal"):
         return {
             "subject": str(ALICE),
@@ -475,6 +479,135 @@ class TriplesApiTests(TestCase):
         self.assertEqual(self.client.get("/triples").json(), [])
 
 
+EX = "http://example.org/"
+ALICE_NAME_JSON = {
+    "subject": EX + "alice", "predicate": EX + "name", "object": "Alice", "object_type": "literal"
+}
+ALICE_KNOWS_BOB_JSON = {
+    "subject": EX + "alice", "predicate": EX + "knows", "object": EX + "bob", "object_type": "iri"
+}
+BOB_NAME_JSON = {
+    "subject": EX + "bob", "predicate": EX + "name", "object": "Bob", "object_type": "literal"
+}
+
+
+class TripleFilterTests(StoreTestCase):
+    def setUp(self):
+        super().setUp()
+        response = self.client.post(
+            "/triples",
+            {"author": "alice", "triples": [ALICE_NAME_JSON, ALICE_KNOWS_BOB_JSON, BOB_NAME_JSON]},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+
+    def assert_found(self, params, expected):
+        response = self.client.get("/triples", params)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(response.json(), expected)
+
+    def test_no_filter_returns_all_triples(self):
+        self.assert_found({}, [ALICE_NAME_JSON, ALICE_KNOWS_BOB_JSON, BOB_NAME_JSON])
+
+    def test_filter_by_subject(self):
+        self.assert_found({"subject": EX + "alice"}, [ALICE_NAME_JSON, ALICE_KNOWS_BOB_JSON])
+
+    def test_filter_by_predicate(self):
+        self.assert_found({"predicate": EX + "name"}, [ALICE_NAME_JSON, BOB_NAME_JSON])
+
+    def test_filter_by_literal_object(self):
+        self.assert_found({"object": "Bob", "object_type": "literal"}, [BOB_NAME_JSON])
+
+    def test_filter_by_iri_object(self):
+        self.assert_found({"object": EX + "bob", "object_type": "iri"}, [ALICE_KNOWS_BOB_JSON])
+
+    def test_filters_can_be_combined(self):
+        self.assert_found({"subject": EX + "alice", "predicate": EX + "name"}, [ALICE_NAME_JSON])
+
+    def test_no_match_returns_empty_list(self):
+        self.assert_found({"subject": EX + "carol"}, [])
+
+    def test_invalid_iri_returns_400(self):
+        response = self.client.get("/triples", {"subject": "not an iri"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("subject is not a valid absolute IRI", str(response.json()))
+
+    def test_invalid_iri_object_returns_400(self):
+        response = self.client.get("/triples", {"object": "not an iri", "object_type": "iri"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("object is not a valid absolute IRI", str(response.json()))
+
+    def test_any_text_is_a_valid_literal_object(self):
+        self.assert_found({"object": "not an iri", "object_type": "literal"}, [])
+
+    def test_object_without_object_type_returns_400(self):
+        response = self.client.get("/triples", {"object": "Alice"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("object_type is required", str(response.json()))
+
+    def test_object_type_without_object_returns_400(self):
+        response = self.client.get("/triples", {"object_type": "literal"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("object is required", str(response.json()))
+
+    def test_empty_parameter_returns_400(self):
+        for empty, params in (
+            ("subject", {"subject": ""}),
+            ("predicate", {"predicate": ""}),
+            ("object_type", {"object": "Alice", "object_type": ""}),
+        ):
+            with self.subTest(empty):
+                response = self.client.get("/triples", params)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(empty, response.json())
+
+    def test_empty_literal_object_is_a_valid_filter(self):
+        self.assert_found({"object": "", "object_type": "literal"}, [])
+
+    def test_iris_with_hash_and_ampersand_are_found_when_url_encoded(self):
+        triple = {
+            "subject": EX + "a#b",
+            "predicate": EX + "link",
+            "object": EX + "page?x=1&y=2",
+            "object_type": "iri",
+        }
+        response = self.client.post(
+            "/triples", {"author": "alice", "triples": [triple]}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 201)
+
+        # The test client URL-encodes the parameters, as curl --data-urlencode does.
+        self.assert_found({"subject": EX + "a#b"}, [triple])
+        self.assert_found({"object": EX + "page?x=1&y=2", "object_type": "iri"}, [triple])
+
+    def test_repeated_parameter_returns_400(self):
+        response = self.client.get("/triples", {"subject": [EX + "alice", EX + "bob"]})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("subject", response.json()["detail"])
+
+    def test_filters_work_with_at(self):
+        before_delete = datetime.now(UTC)
+        response = self.client.delete(
+            "/triples",
+            {"author": "alice", "triples": [BOB_NAME_JSON]},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+
+        self.assert_found({"predicate": EX + "name"}, [ALICE_NAME_JSON])
+        self.assert_found(
+            {"predicate": EX + "name", "at": before_delete.isoformat()},
+            [ALICE_NAME_JSON, BOB_NAME_JSON],
+        )
+
+
 class ApiDocsTests(SimpleTestCase):
     """The OpenAPI schema and the Swagger UI describe the API (issue #6)."""
 
@@ -499,3 +632,10 @@ class ApiDocsTests(SimpleTestCase):
         for method in ["get", "post", "patch", "delete"]:
             with self.subTest(method=method):
                 self.assertIn(method, triples)
+
+    def test_schema_documents_the_triple_filters(self):
+        get = self.get_schema().json()["paths"]["/triples"]["get"]
+
+        names = {parameter["name"] for parameter in get["parameters"]}
+        self.assertEqual(names, {"subject", "predicate", "object", "object_type", "at"})
+        self.assertIn("400", get["responses"])
