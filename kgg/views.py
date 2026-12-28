@@ -27,6 +27,7 @@ from .schema import (
 from .serializers import (
     ChangesetSerializer,
     GraphDiffSerializer,
+    TripleFilterSerializer,
     TripleSerializer,
     TriplesWriteSerializer,
     TripleUpdateSerializer,
@@ -99,15 +100,20 @@ def health(request):
 class TriplesView(APIView):
     @list_triples_schema
     def get(self, request):
-        """List all triples, or with ?at= the triples at that time."""
+        """List all triples, or those matching the filters, now or with ?at= at that time."""
+        repeated = [key for key, values in request.query_params.lists() if len(values) > 1]
+        if repeated:
+            return _bad_request(f"give each parameter only once: {', '.join(repeated)}")
+        params = request.query_params.dict()
+        at = params.pop("at", None)
+        query = TripleFilterSerializer(data=params)
+        query.is_valid(raise_exception=True)
         graph = get_graph()
-        if "at" not in request.query_params:
-            triples = graph.store.triples()
-        else:
-            try:
-                triples = graph.replay(datetime.fromisoformat(request.query_params["at"])).triples()
-            except ValueError as error:
-                return _bad_request(error)
+        try:
+            store = graph.store if at is None else graph.replay(datetime.fromisoformat(at))
+            triples = store.triples(**query.validated_data)
+        except ValueError as error:
+            return _bad_request(error)
         return Response(TripleSerializer(triples, many=True).data)
 
     @add_triples_schema
