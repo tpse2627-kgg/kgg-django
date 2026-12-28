@@ -592,21 +592,6 @@ class TripleFilterTests(StoreTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("subject", response.json()["detail"])
 
-    def test_filters_work_with_at(self):
-        before_delete = datetime.now(UTC)
-        response = self.client.delete(
-            "/triples",
-            {"author": "alice", "triples": [BOB_NAME_JSON]},
-            content_type="application/json",
-        )
-        self.assertEqual(response.status_code, 200)
-
-        self.assert_found({"predicate": EX + "name"}, [ALICE_NAME_JSON])
-        self.assert_found(
-            {"predicate": EX + "name", "at": before_delete.isoformat()},
-            [ALICE_NAME_JSON, BOB_NAME_JSON],
-        )
-
 
 class ApiDocsTests(SimpleTestCase):
     """The OpenAPI schema and the Swagger UI describe the API (issue #6)."""

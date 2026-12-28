@@ -146,6 +146,16 @@ class TriplesAtTests(HistoryApiTestCase):
         before = datetime.fromisoformat(first["timestamp"]) - timedelta(seconds=1)
         self.assertEqual(self.client.get(self.url, {"at": before.isoformat()}).json(), [])
 
+    def test_filters_work_with_at(self):
+        _, second, _ = self.write()
+        names = {"predicate": ALICE_NAME["predicate"]}
+
+        now = self.client.get(self.url, names)
+        then = self.client.get(self.url, {**names, "at": second["timestamp"]})
+
+        self.assertCountEqual(now.json(), [ALICE_NEW_NAME, BOB_NAME])
+        self.assertCountEqual(then.json(), [ALICE_NAME, BOB_NAME])
+
     def test_invalid_timestamp_returns_400(self):
         for at in ["yesterday", "2026-12-06T20:00:00"]:
             with self.subTest(at):
