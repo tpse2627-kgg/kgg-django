@@ -82,6 +82,11 @@ def _point(value):
         return datetime.fromisoformat(value)
 
 
+def _who(body):
+    """Author and source of a write, as kgg-core takes them."""
+    return {"author": body.validated_data["author"], "source": body.validated_data["source"]}
+
+
 def _written(changeset, status_code=status.HTTP_200_OK):
     """Answer with the changeset; the store has already written it to the history."""
     return Response(ChangesetSerializer(changeset).data, status=status_code)
@@ -118,9 +123,7 @@ class TriplesView(APIView):
         body.is_valid(raise_exception=True)
         graph = get_graph()
         try:
-            changeset = graph.add(
-                body.validated_data["triples"], author=body.validated_data["author"]
-            )
+            changeset = graph.add(body.validated_data["triples"], **_who(body))
         except ValueError as error:
             return _bad_request(error)
         return _written(
@@ -137,7 +140,7 @@ class TriplesView(APIView):
             changeset = graph.update(
                 body.validated_data["old"],
                 body.validated_data["new"],
-                author=body.validated_data["author"],
+                **_who(body),
             )
         except TripleNotFoundError as error:
             return _not_found(error)
@@ -152,9 +155,7 @@ class TriplesView(APIView):
         body.is_valid(raise_exception=True)
         graph = get_graph()
         try:
-            changeset = graph.delete(
-                body.validated_data["triples"], author=body.validated_data["author"]
-            )
+            changeset = graph.delete(body.validated_data["triples"], **_who(body))
         except ValueError as error:
             return _bad_request(error)
         return _written(changeset)

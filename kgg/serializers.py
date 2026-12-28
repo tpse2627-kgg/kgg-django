@@ -72,9 +72,11 @@ class TripleFilterSerializer(serializers.Serializer):
 
 
 class TriplesWriteSerializer(serializers.Serializer):
-    """Request body for adding or deleting triples: who does it and which triples."""
+    """Request body for adding or deleting triples: who does it, from where, which triples."""
 
     author = serializers.CharField()
+    # Missing or null means no source, empty text is an error like for author.
+    source = serializers.CharField(required=False, allow_null=True, default=None)
     triples = TripleSerializer(many=True, allow_empty=False)
 
 
@@ -82,6 +84,8 @@ class TripleUpdateSerializer(serializers.Serializer):
     """Request body for changing one triple: the old triple is replaced by the new one."""
 
     author = serializers.CharField()
+    # Missing or null means no source, empty text is an error like for author.
+    source = serializers.CharField(required=False, allow_null=True, default=None)
     old = TripleSerializer()
     new = TripleSerializer()
 
@@ -91,6 +95,7 @@ class ChangesetSerializer(serializers.Serializer):
 
     id = serializers.UUIDField()
     author = serializers.CharField()
+    source = serializers.CharField(allow_null=True)
     timestamp = serializers.DateTimeField()
     added = TripleSerializer(many=True)
     removed = TripleSerializer(many=True)

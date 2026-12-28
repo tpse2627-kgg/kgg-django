@@ -1,10 +1,14 @@
 """API tests for /history, /diff, /triples?at= and /ldes (#14)."""
 
+import itertools
 import json
 import uuid
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from unittest import mock
 
 from django.test import SimpleTestCase
+from kgg_core import Changeset
 from kgg_core.ldes import CS, TREE
 from rdflib import Graph, URIRef
 
@@ -14,6 +18,18 @@ BOB_NAME = {**ALICE_NAME, "subject": "http://example.org/bob", "object": "Bob"}
 
 
 class HistoryApiTestCase(TriplesApiTestCase):
+    def setUp(self):
+        super().setUp()
+        # Two quick writes can get the same time from the real clock, so count minutes instead.
+        create = Changeset.create
+        start = datetime(2026, 12, 6, 20, tzinfo=UTC)
+        times = (start + timedelta(minutes=n) for n in itertools.count())
+        patcher = mock.patch.object(
+            Changeset, "create", lambda **kwargs: replace(create(**kwargs), timestamp=next(times))
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def write(self):
         """Add Alice's name and Bob's name, then rename Alice: three changesets."""
         first = self.add(ALICE_NAME, ALICE_KNOWS_BOB).json()

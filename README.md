@@ -65,7 +65,7 @@ The history used to be in `db.sqlite3`. Old data is not converted, so you start 
 3. Install kgg-core again. pip does not notice the change, because the version number is the same:
 
    ```
-   pip install --force-reinstall --no-deps "kgg-core @ git+https://github.com/tpse2627-kgg/kgg-core.git@develop#subdirectory=core"
+   pip install --force-reinstall "kgg-core @ git+https://github.com/tpse2627-kgg/kgg-core.git@develop#subdirectory=core"
    ```
 
 4. Delete the folder of the graph store (`data/store/`, or the one in `KGG_STORE_PATH`). Until then `/triples` returns 500 and the log says which folder to delete. `db.sqlite3` can stay, it only holds the admin users.
@@ -82,6 +82,11 @@ Interactive API docs (Swagger UI): http://localhost:8000/docs, the OpenAPI schem
 
 Every write is stored as a changeset. The response is the changeset with the
 triples that really changed.
+
+A write can name its `source`, where the change comes from, e.g. a file or a paper.
+It is optional: leave it out or send `null` for no source. An empty text returns 400.
+The source is kept in the history, but not published in the LDES stream. A write that
+changes nothing is not listed in the history, so its source is not either.
 
 A triple in JSON (`object_type` is `iri` or `literal`):
 
@@ -113,6 +118,7 @@ Add triples (201, or 200 if all triples already exist):
 ```
 curl -X POST localhost:8000/triples -H "Content-Type: application/json" -d '{
   "author": "alice",
+  "source": "paper-42.pdf",
   "triples": [
     {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
      "object": "Alice", "object_type": "literal"},
@@ -127,6 +133,7 @@ Update one triple (200, 404 if the old triple does not exist):
 ```
 curl -X PATCH localhost:8000/triples -H "Content-Type: application/json" -d '{
   "author": "alice",
+  "source": "paper-43.pdf",
   "old": {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
           "object": "Alice", "object_type": "literal"},
   "new": {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/name",
@@ -139,6 +146,7 @@ Delete triples (200):
 ```
 curl -X DELETE localhost:8000/triples -H "Content-Type: application/json" -d '{
   "author": "alice",
+  "source": "paper-42 retracted",
   "triples": [
     {"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/knows",
      "object": "http://example.org/bob", "object_type": "iri"}
@@ -186,7 +194,7 @@ curl "localhost:8000/triples?at=2026-12-06T20:00:00Z"
 ```
 
 The history as a [Linked Data Event Stream](https://w3id.org/ldes/specification), in
-N-Triples, 100 changesets per page. `/ldes` redirects to `/ldes?page=1`, a full page
+N-Triples, 100 changesets per page, without the source of a change. `/ldes` redirects to `/ldes?page=1`, a full page
 links to the next one. A page past the last one returns 404:
 
 ```
