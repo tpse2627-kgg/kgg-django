@@ -33,7 +33,9 @@ In a second terminal, check that the server is running:
 curl localhost:8000/health     # Windows PowerShell: curl.exe localhost:8000/health
 ```
 
-This should return `{"status": "ok"}`.
+This should return `{"status": "ok"}`. If the graph cannot be loaded, it returns 503 with `{"status": "unavailable"}`, and the error is in the server log.
+
+Run exactly one server process: each process keeps its own copy of the history in memory. With gunicorn, use `--workers 1 --threads n`.
 
 Run the tests with:
 
