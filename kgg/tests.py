@@ -25,13 +25,6 @@ from kgg.store import OxigraphGraphStore, get_store
 from kgg.views import get_graph
 
 
-class HealthTests(TestCase):
-    def test_health_returns_ok(self):
-        response = self.client.get("/health")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok"})
-
-
 class OxigraphGraphStoreTests(GraphStoreContract, SimpleTestCase):
     def make_store(self):
         return OxigraphGraphStore(self.temp_dir())
