@@ -95,7 +95,19 @@ A triple in JSON (`object_type` is `iri` or `literal`):
  "object": "Alice", "object_type": "literal"}
 ```
 
-Literals are plain text for now, without datatype or language tag.
+A literal can have a `datatype` or a `language`, not both:
+
+```json
+{"subject": "http://example.org/alice", "predicate": "http://xmlns.com/foaf/0.1/age",
+ "object": "42", "object_type": "literal", "datatype": "http://www.w3.org/2001/XMLSchema#integer"}
+{"subject": "http://example.org/hand", "predicate": "http://www.w3.org/2000/01/rdf-schema#label",
+ "object": "Hand", "object_type": "literal", "language": "de"}
+```
+
+- Both are optional. Responses have them only when the literal has one.
+- Values are stored in canonical form, e.g. `"042"` becomes `"42"` and `DE-at` becomes `de-at`. A triple from GET can be sent back unchanged to PATCH or DELETE it.
+- `xsd:string` is the same as no datatype.
+- Unknown fields return 400, so a typo like `langauge` is not ignored.
 
 List all triples:
 
@@ -205,7 +217,7 @@ PowerShell does not expand `*.nt`. To import a whole folder there, use `(Get-Chi
 - Importing the same file again adds nothing.
 - One import should have at most about 100,000 triples, which take about 20 seconds and 1 GB of memory. Split larger data into several calls.
 - Blank nodes (nodes without an IRI) become `urn:kgg:bnode:<hash of the file>:<number>`. If the file changes, its blank nodes get new IRIs, so importing the new version adds them again next to the old ones.
-- Datatypes and language tags are kept in the graph, but the Triples API does not show them yet. So it cannot change or delete these literals (e.g. years and numbers) either.
+- Datatypes and language tags are kept, and the Triples API shows them.
 
 For example data, download records from [dblp](https://dblp.org/db/journals/ncn/index.html) (license CC0), e.g. `https://api.dblp.org/v1/rec/journals/ncn/DivyaA26.nt`.
 
