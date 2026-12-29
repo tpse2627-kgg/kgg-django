@@ -1,4 +1,5 @@
 import json
+import logging
 import threading
 import uuid
 from datetime import datetime
@@ -32,6 +33,8 @@ from .serializers import (
     TripleUpdateSerializer,
 )
 from .store import get_store
+
+logger = logging.getLogger(__name__)
 
 _load_lock = threading.Lock()
 
@@ -93,6 +96,13 @@ def _written(changeset, status_code=status.HTTP_200_OK):
 
 @require_GET
 def health(request):
+    """Report ok, or 503 if the graph cannot be loaded."""
+    try:
+        get_graph()
+    except Exception:
+        # Any error: the API cannot answer without the graph, whatever the reason.
+        logger.exception("The knowledge graph could not be loaded")
+        return JsonResponse({"status": "unavailable"}, status=503)
     return JsonResponse({"status": kgg_core.health()})
 
 
@@ -186,10 +196,12 @@ class DiffView(APIView):
     @diff_schema
     def get(self, request):
         """Return the net change between two points in the history."""
+        # Outside the try: an error while loading is the server's, not a 400.
+        graph = get_graph()
         try:
             start = _point(request.query_params.get("from"))
             end = _point(request.query_params.get("to"))
-            graph_diff = get_graph().diff(start, end)
+            graph_diff = graph.diff(start, end)
         except ChangesetNotFoundError as error:
             return _not_found(error)
         except ValueError as error:
@@ -212,8 +224,9 @@ class LdesView(APIView):
         # No int() here: a very long number raises ValueError, caught below.
         if not (raw.isascii() and raw.isdecimal()) or raw.startswith("0"):
             return _bad_request(f"page must be a number from 1, got {raw!r}")
+        graph = get_graph()
         try:
-            page = get_graph().ldes_page(
+            page = graph.ldes_page(
                 int(raw),
                 stream_iri=URIRef(request.build_absolute_uri(request.path)),
                 # Relative to this URL, so a URL prefix (SCRIPT_NAME) is kept.
