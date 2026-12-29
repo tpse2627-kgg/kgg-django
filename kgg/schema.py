@@ -46,6 +46,20 @@ ALICE_KNOWS_BOB = {
     "object": "http://example.org/bob",
     "object_type": "iri",
 }
+ALICE_AGE = {
+    "subject": "http://example.org/alice",
+    "predicate": "http://xmlns.com/foaf/0.1/age",
+    "object": "42",
+    "object_type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+}
+HAND_DE = {
+    "subject": "http://example.org/hand",
+    "predicate": "http://www.w3.org/2000/01/rdf-schema#label",
+    "object": "Hand",
+    "object_type": "literal",
+    "language": "de",
+}
 
 
 def _changeset_example(added=(), removed=(), source=None):
@@ -108,6 +122,11 @@ add_triples_schema = extend_schema(
                 "source": "paper-42.pdf",
                 "triples": [ALICE_NAME, ALICE_KNOWS_BOB],
             },
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Add a number and a German label",
+            value={"author": "alice", "triples": [ALICE_AGE, HAND_DE]},
             request_only=True,
         ),
         OpenApiExample(
