@@ -1,14 +1,31 @@
+from collections.abc import Mapping
+
 from kgg_core import Triple
-from rdflib import Literal, URIRef
+from rdflib import RDF, XSD, Literal, URIRef
 from rest_framework import serializers
 
 
-class TripleSerializer(serializers.Serializer):
+class StrictSerializer(serializers.Serializer):
+    """A serializer that rejects unknown fields, so a typo is not silently ignored."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, Mapping):
+            unknown = sorted(set(data) - set(self.fields))
+            if unknown:
+                raise serializers.ValidationError({name: ["Unknown field."] for name in unknown})
+        return super().to_internal_value(data)
+
+
+class TripleSerializer(StrictSerializer):
     """Converts between the JSON form of a triple and a kgg_core Triple.
 
     JSON form:
         {"subject": "<IRI>", "predicate": "<IRI>",
-         "object": "<IRI or text>", "object_type": "iri" | "literal"}
+         "object": "<IRI or text>", "object_type": "iri" | "literal",
+         "datatype": "<IRI>", "language": "<tag>"}
+
+    datatype and language are optional, only for literals, and never both.
+    Responses have them only when the literal has a datatype or a language.
     """
 
     subject = serializers.CharField()
@@ -16,29 +33,55 @@ class TripleSerializer(serializers.Serializer):
     # Keep the literal exactly as sent: no trimming, empty text is a valid literal.
     object = serializers.CharField(trim_whitespace=False, allow_blank=True)
     object_type = serializers.ChoiceField(choices=["iri", "literal"])
+    datatype = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="Datatype IRI of a literal, e.g. http://www.w3.org/2001/XMLSchema#integer.",
+    )
+    language = serializers.CharField(
+        required=False, allow_null=True, help_text="Language tag of a literal, e.g. de."
+    )
 
     def validate(self, data):
-        if data["object_type"] == "iri":
-            obj = URIRef(data["object"])
-        else:
-            obj = Literal(data["object"])
+        datatype = data.get("datatype")
+        language = data.get("language")
+        if data["object_type"] == "iri" and (datatype is not None or language is not None):
+            raise serializers.ValidationError("an IRI has no datatype or language")
+        if datatype is not None and language is not None:
+            raise serializers.ValidationError("give datatype or language, not both")
+        if datatype == str(RDF.langString):
+            raise serializers.ValidationError("give language instead of rdf:langString")
         try:
+            if data["object_type"] == "iri":
+                obj = URIRef(data["object"])
+            elif datatype is not None:
+                # normalize=False: the core makes the canonical form, rdflib would drop
+                # e.g. the timezone of "2026-12-18Z"^^xsd:date.
+                obj = Literal(data["object"], datatype=URIRef(datatype), normalize=False)
+            else:
+                obj = Literal(data["object"], lang=language)
             return Triple(URIRef(data["subject"]), URIRef(data["predicate"]), obj)
         except ValueError as error:
-            # The core checks the IRIs and explains what is wrong.
+            # The core and rdflib check the terms and explain what is wrong.
             raise serializers.ValidationError(str(error)) from error
 
     def to_representation(self, triple):
-        is_iri = isinstance(triple.object, URIRef)
-        return {
+        obj = triple.object
+        data = {
             "subject": str(triple.subject),
             "predicate": str(triple.predicate),
-            "object": str(triple.object),
-            "object_type": "iri" if is_iri else "literal",
+            "object": str(obj),
+            "object_type": "iri" if isinstance(obj, URIRef) else "literal",
         }
+        if isinstance(obj, Literal):
+            if obj.language:
+                data["language"] = obj.language
+            elif obj.datatype is not None and obj.datatype != XSD.string:
+                data["datatype"] = str(obj.datatype)
+        return data
 
 
-class TriplesWriteSerializer(serializers.Serializer):
+class TriplesWriteSerializer(StrictSerializer):
     """Request body for adding or deleting triples: who does it, from where, which triples."""
 
     author = serializers.CharField()
@@ -47,7 +90,7 @@ class TriplesWriteSerializer(serializers.Serializer):
     triples = TripleSerializer(many=True, allow_empty=False)
 
 
-class TripleUpdateSerializer(serializers.Serializer):
+class TripleUpdateSerializer(StrictSerializer):
     """Request body for changing one triple: the old triple is replaced by the new one."""
 
     author = serializers.CharField()
